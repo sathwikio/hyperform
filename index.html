@@ -45,6 +45,8 @@
   #hud .sep{width:3px;height:3px;border-radius:50%;background:var(--faint);display:inline-block}
   #pulse{width:7px;height:7px;border-radius:50%;background:#ffb37a;box-shadow:0 0 12px #ff8a4d,0 0 28px rgba(255,138,77,.5);display:inline-block;will-change:transform}
   #modeName{color:var(--ink)}
+  #hud .tgt{color:var(--dim)}
+  #hud .tgt.forced{color:#ffb37a}
 
   /* ---------- Intro ---------- */
   #intro{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:28px;
@@ -110,6 +112,9 @@
   @media (max-width:420px){
     #hud .br .sep-res,#hud #res{display:none}
   }
+  @media (max-width:520px){
+    body.has-tgt #hud .bl{display:none}
+  }
   @media (max-width:380px){
     h1{font-size:clamp(1.95rem,11vw,10rem)}
     .tag{font-size:.9rem}
@@ -149,7 +154,7 @@
   <div class="tl"><span id="pulse"></span>HYPERFORM</div>
   <div class="tr"><span id="modeName">01 / EMBER</span><span class="sep"></span><span class="bpm">92 BPM</span><span class="sep"></span><span id="snd">SOUND OFF</span></div>
   <div class="bl"><span class="hint-desktop">DRAG ORBIT &nbsp;·&nbsp; SCROLL ZOOM &nbsp;·&nbsp; SPACE WARP &nbsp;·&nbsp; 1 2 3 FORM &nbsp;·&nbsp; M SOUND &nbsp;·&nbsp; H HUD &nbsp;·&nbsp; F FULLSCREEN &nbsp;·&nbsp; R RESET</span><span class="hint-touch">DRAG · PINCH · 2×TAP WARP</span></div>
-  <div class="br"><span id="fps">60 FPS</span><span class="sep"></span><span id="hz" class="hz">60 HZ</span><span class="sep sep-res"></span><span id="res">100%</span></div>
+  <div class="br"><span id="fps">60 FPS</span><span class="sep"></span><span id="hz" class="hz">60 HZ</span><span class="sep sep-tgt"></span><span id="tgt" class="tgt" style="display:none"></span><span class="sep sep-res"></span><span id="res">100%</span></div>
 </div>
 
 <div id="intro">
@@ -654,6 +659,7 @@ const errMsg = $('errmsg');
 const pulseEl = $('pulse');
 const fpsEl = $('fps');
 const hzEl = $('hz');
+const tgtEl = $('tgt');
 const resEl = $('res');
 const modeNameEl = $('modeName');
 const sndEl = $('snd');
@@ -736,50 +742,44 @@ const HAT  = { 2: 0.75, 4: 0.3, 6: 0.8, 10: 0.65, 12: 0.3, 14: 0.85 };
 
 const synth = {
   ctx: null, master: null, out: null, analyser: null, delaySend: null, listener: null,
-  noise: null, timer: null, step: 0, bar: 0, nextTime: 0, started: false, muted: false,
-  arpAngle: 0, hatFlip: 1,
+  noise: null, timer: null, step: 0, bar: 0, nextTime: 0,
+  prepared: false, started: false, muted: false,
+  arpAngle: 0, hatFlip: 1, padFlip: 0, kickIdx: 0, hatIdx: 0, pluckIdx: 0, bassIdx: 0,
+  voices: null, kicks: [],
 
-  async start(){
-    if (this.started){
-      if (this.ctx.state !== 'running') await this.ctx.resume();
-      return;
-    }
+  /* -------------------------------------------------------------------------
+     Build the entire audio graph once, while the context is suspended.
+     It is pre-warmed during the intro, so pressing Enter only resumes the
+     context and starts the clock — no AudioContext construction (≈130 ms) or
+     node allocation ever lands on a rendered frame. Every voice is a
+     persistent node set that gets re-triggered, so playing a note neither
+     creates nor destroys nodes and the GC has nothing to collect.
+     ------------------------------------------------------------------------- */
+  prepare(){
+    if (this.prepared) return;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = this.ctx = new AC();
-    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch(e){} }
+    const master = this.master = ctx.createGain();
+    master.gain.value = 0.0001;
 
     // master chain: master -> compressor -> analyser -> out -> destination
-    this.master = ctx.createGain();
-    this.master.gain.setValueAtTime(0.0001, ctx.currentTime);
-    this.master.gain.exponentialRampToValueAtTime(0.82, ctx.currentTime + 2.2);
-
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -18; comp.knee.value = 22; comp.ratio.value = 4;
     comp.attack.value = 0.005; comp.release.value = 0.25;
-
-    this.analyser = ctx.createAnalyser();
-    this.analyser.fftSize = 1024;
-    this.analyser.smoothingTimeConstant = 0.72;
-
-    this.out = ctx.createGain();
-    this.out.gain.value = this.muted ? 0 : 1;
-
-    this.master.connect(comp);
-    comp.connect(this.analyser);
-    this.analyser.connect(this.out);
-    this.out.connect(ctx.destination);
+    const analyser = this.analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.72;
+    const out = this.out = ctx.createGain();
+    out.gain.value = this.muted ? 0 : 1;
+    master.connect(comp); comp.connect(analyser); analyser.connect(out); out.connect(ctx.destination);
 
     // tempo-synced feedback delay
     const delay = ctx.createDelay(1.5);
     delay.delayTime.value = 60 / BPM * 0.75;
     const fb = ctx.createGain(); fb.gain.value = 0.40;
     const damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 2500;
-    this.delaySend = ctx.createGain(); this.delaySend.gain.value = 0.55;
-    this.delaySend.connect(delay);
-    delay.connect(damp);
-    damp.connect(fb); fb.connect(delay);
-    damp.connect(this.master);
+    const delaySend = this.delaySend = ctx.createGain(); delaySend.gain.value = 0.55;
+    delaySend.connect(delay); delay.connect(damp); damp.connect(fb); fb.connect(delay); damp.connect(master);
 
     // shared white-noise buffer
     const len = Math.floor(ctx.sampleRate * 1.5);
@@ -801,13 +801,120 @@ const synth = {
     const lfo2 = ctx.createOscillator(); lfo2.frequency.value = 0.093;
     const lfo2g = ctx.createGain(); lfo2g.gain.value = 0.022;
     lfo2.connect(lfo2g); lfo2g.connect(wg.gain);
-    wind.connect(wf); wf.connect(wg); wg.connect(this.master);
+    wind.connect(wf); wf.connect(wg); wg.connect(master);
     wind.start(); lfo1.start(); lfo2.start();
 
+    const mkPan = () => {
+      if (!ctx.createPanner) return null;
+      const p = ctx.createPanner();
+      p.panningModel = 'HRTF'; p.distanceModel = 'inverse';
+      p.refDistance = 1.6; p.maxDistance = 40; p.rolloffFactor = 0.85;
+      return p;
+    };
+    const noiseVoice = (offset) => {
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+      src.start(0, offset);
+      return src;
+    };
+
+    // plucks: 8 persistent voices, each with its own HRTF panner on an orbit
+    const plucks = [];
+    for (let i = 0; i < 8; i++){
+      const o1 = ctx.createOscillator(); o1.type = 'triangle'; o1.frequency.value = 220;
+      const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = 440;
+      const g2 = ctx.createGain(); g2.gain.value = 0.16;
+      const env = ctx.createGain(); env.gain.value = 0.0001;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 3; lp.frequency.value = 2800;
+      const pan = mkPan();
+      o1.connect(env); o2.connect(g2); g2.connect(env); env.connect(lp);
+      if (pan){ lp.connect(pan); pan.connect(master); pan.connect(delaySend); }
+      else { lp.connect(master); lp.connect(delaySend); }
+      o1.start(); o2.start();
+      plucks.push({ o1, o2, env, lp, pan });
+    }
+
+    // hats: 4 persistent noise voices, alternating sides
+    const hats = [];
+    for (let i = 0; i < 4; i++){
+      const src = noiseVoice(Math.random() * 1.2);
+      const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7600;
+      const env = ctx.createGain(); env.gain.value = 0.0001;
+      const pan = mkPan();
+      src.connect(hp); hp.connect(env);
+      if (pan){ env.connect(pan); pan.connect(master); } else env.connect(master);
+      hats.push({ env, pan });
+    }
+
+    // clap: one noise voice hanging overhead
+    const clapSrc = noiseVoice(0.4);
+    const clapBp = ctx.createBiquadFilter(); clapBp.type = 'bandpass'; clapBp.frequency.value = 1700; clapBp.Q.value = 1.1;
+    const clapEnv = ctx.createGain(); clapEnv.gain.value = 0.0001;
+    const clapPan = mkPan();
+    clapSrc.connect(clapBp); clapBp.connect(clapEnv);
+    if (clapPan){ clapEnv.connect(clapPan); clapPan.connect(master); clapPan.connect(delaySend); }
+    else { clapEnv.connect(master); clapEnv.connect(delaySend); }
+
+    // bass: 4 persistent voices (sine sub + soft triangle octave)
+    const basses = [];
+    for (let i = 0; i < 4; i++){
+      const o1 = ctx.createOscillator(); o1.type = 'sine'; o1.frequency.value = 70;
+      const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = 140;
+      const g2 = ctx.createGain(); g2.gain.value = 0.22;
+      const env = ctx.createGain(); env.gain.value = 0.0001;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
+      o1.connect(env); o2.connect(g2); g2.connect(env); env.connect(lp); lp.connect(master);
+      o1.start(); o2.start();
+      basses.push({ o1, o2, env });
+    }
+
+    // kick: 3 persistent sine voices
+    const kicks = [];
+    for (let i = 0; i < 3; i++){
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = 45;
+      const env = ctx.createGain(); env.gain.value = 0.0001;
+      o.connect(env); env.connect(master); o.start();
+      kicks.push({ o, env });
+    }
+
+    // pad: two alternating groups of 8 detuned saws, so chords crossfade without new nodes
+    const pads = [];
+    for (let gI = 0; gI < 2; gI++){
+      const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.Q.value = 1.1; filter.frequency.value = 520;
+      const env = ctx.createGain(); env.gain.value = 0.0001;
+      env.connect(filter); filter.connect(master); filter.connect(delaySend);
+      const oscs = [];
+      for (let i = 0; i < 8; i++){
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 200;
+        o.detune.value = (i % 2 ? 7 : -8);
+        const og = ctx.createGain(); og.gain.value = 0.5 / 4;
+        o.connect(og); og.connect(env); o.start();
+        oscs.push(o);
+      }
+      pads.push({ filter, env, oscs });
+    }
+
+    this.voices = { plucks, hats, clap: { env: clapEnv }, basses, kicks, pads };
+    this.prepared = true;
+  },
+
+  async start(){
+    this.prepare();
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (this.started){
+      if (ctx.state !== 'running'){ try { await ctx.resume(); } catch (_) {} }
+      return;
+    }
+    try { if (ctx.state !== 'running') await ctx.resume(); } catch (_) {}
+    const now = ctx.currentTime;
+    this.master.gain.cancelScheduledValues(now);
+    this.master.gain.setValueAtTime(0.0001, now);
+    this.master.gain.exponentialRampToValueAtTime(0.82, now + 2.2);
     this.started = true;
-    this.step = 0; this.bar = 0;
-    this.nextTime = ctx.currentTime + 0.12;
-    this.timer = setInterval(() => this.tick(), 25);
+    this.step = 0; this.bar = 0; this.padFlip = 0;
+    this.nextTime = now + 0.12;
+    this.kicks.length = 0;
+    if (!this.timer) this.timer = setInterval(() => this.tick(), 25);
   },
 
   tick(){
@@ -823,7 +930,6 @@ const synth = {
   },
 
   playStep(s, t, bar){
-    const ctx = this.ctx;
     const ch = PROG[bar];
 
     if (s === 0) this.pad(ch.chord, t, BAR * 1.02);
@@ -847,88 +953,75 @@ const synth = {
   },
 
   pad(notes, t, dur){
-    const ctx = this.ctx;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(0.075, t + 0.9);
-    g.gain.setValueAtTime(0.075, t + dur - 0.4);
-    g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.9);
+    const pads = this.voices.pads;
+    this.padFlip ^= 1;
+    const grp = pads[this.padFlip], other = pads[this.padFlip ^ 1];
 
-    const f = ctx.createBiquadFilter();
-    f.type = 'lowpass'; f.Q.value = 1.1;
-    f.frequency.setValueAtTime(520, t);
-    f.frequency.linearRampToValueAtTime(1450, t + dur * 0.55);
-    f.frequency.linearRampToValueAtTime(680, t + dur);
+    // release the previous chord group
+    const og = other.env.gain;
+    og.cancelScheduledValues(t);
+    og.setValueAtTime(Math.max(0.0001, og.value), t);
+    og.exponentialRampToValueAtTime(0.0001, t + 0.7);
 
-    g.connect(f); f.connect(this.master); f.connect(this.delaySend);
+    // swell in the new one
+    const g = grp.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.linearRampToValueAtTime(0.075, t + 0.9);
+    g.setValueAtTime(0.075, t + dur - 0.4);
+    g.linearRampToValueAtTime(0.0001, t + dur + 0.9);
 
-    notes.forEach((m, i) => {
-      for (const det of [-8, 7]){
-        const o = ctx.createOscillator();
-        o.type = 'sawtooth';
-        o.frequency.value = midiHz(m);
-        o.detune.value = det + (Math.random() * 6 - 3);
-        const og = ctx.createGain();
-        og.gain.value = 0.5 / notes.length;
-        o.connect(og); og.connect(g);
-        o.start(t); o.stop(t + dur + 1.0);
-      }
-    });
+    const f = grp.filter.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(520, t);
+    f.linearRampToValueAtTime(1450, t + dur * 0.55);
+    f.linearRampToValueAtTime(680, t + dur);
+
+    for (let i = 0; i < 8; i++){
+      grp.oscs[i].frequency.setValueAtTime(midiHz(notes[i >> 1]), t);
+    }
   },
 
   bass(midi, t, vel, dur){
-    const ctx = this.ctx, fq = midiHz(midi);
-    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
-    const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = fq * 2;
-    const g2 = ctx.createGain(); g2.gain.value = 0.22;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.44 * vel, t + 0.018);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
-    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(this.master);
-    o.start(t); o2.start(t); o.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+    const basses = this.voices.basses;
+    this.bassIdx = (this.bassIdx + 1) % basses.length;
+    const v = basses[this.bassIdx];
+    const fq = midiHz(midi);
+    v.o1.frequency.setValueAtTime(fq, t);
+    v.o2.frequency.setValueAtTime(fq * 2, t);
+    const g = v.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(0.44 * vel, t + 0.018);
+    g.exponentialRampToValueAtTime(0.0001, t + dur);
   },
 
   pluck(midi, t, vel){
-    const ctx = this.ctx, fq = midiHz(midi);
-    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = fq;
-    const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = fq * 2.002;
-    const g2 = ctx.createGain(); g2.gain.value = 0.16;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.15 * vel, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
-    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 3;
-    lp.frequency.setValueAtTime(2800, t);
-    lp.frequency.exponentialRampToValueAtTime(650, t + 0.3);
-    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp);
+    const plucks = this.voices.plucks;
+    this.pluckIdx = (this.pluckIdx + 1) % plucks.length;
+    const v = plucks[this.pluckIdx];
+    const fq = midiHz(midi);
+    v.o1.frequency.setValueAtTime(fq, t);
+    v.o2.frequency.setValueAtTime(fq * 2.002, t);
+    const g = v.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(0.15 * vel, t + 0.008);
+    g.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    const f = v.lp.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(2800, t);
+    f.exponentialRampToValueAtTime(650, t + 0.3);
 
     // every pluck is placed somewhere on an orbit around the fractal (HRTF)
     const a = this.arpAngle += 2.39996;
     const rad = 2.3 + 1.1 * Math.sin(a * 1.7);
-    const pan = this.makePanner(Math.cos(a) * rad, Math.sin(a * 2.3) * 1.2, Math.sin(a) * rad);
-    if (pan){
-      lp.connect(pan); pan.connect(this.master); pan.connect(this.delaySend);
-    } else {
-      lp.connect(this.master); lp.connect(this.delaySend);
-    }
-    o.start(t); o2.start(t); o.stop(t + 0.5); o2.stop(t + 0.5);
+    if (v.pan) this.setPan(v.pan, Math.cos(a) * rad, Math.sin(a * 2.3) * 1.2, Math.sin(a) * rad);
   },
 
-  makePanner(x, y, z){
-    const ctx = this.ctx;
-    if (!ctx.createPanner) return null;
-    const p = ctx.createPanner();
-    p.panningModel = 'HRTF';
-    p.distanceModel = 'inverse';
-    p.refDistance = 1.6; p.maxDistance = 40; p.rolloffFactor = 0.85;
-    if (p.positionX){
-      p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z;
-    } else if (p.setPosition){
-      p.setPosition(x, y, z);
-    }
-    return p;
+  setPan(p, x, y, z){
+    if (p.positionX){ p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z; }
+    else if (p.setPosition) p.setPosition(x, y, z);
   },
 
   updateListener(pos, m){
@@ -950,7 +1043,7 @@ const synth = {
     }
   },
 
-  // hyperjump: a rising whoosh with a sub drop
+  // hyperjump: a rising whoosh with a sub drop (rare event — a few one-shot nodes)
   whoosh(){
     if (!this.ctx || this.ctx.state !== 'running' || !this.noise) return;
     const ctx = this.ctx, t = ctx.currentTime, dur = 2.6;
@@ -978,58 +1071,59 @@ const synth = {
   },
 
   kick(t, vel){
-    const ctx = this.ctx;
-    const o = ctx.createOscillator(); o.type = 'sine';
-    o.frequency.setValueAtTime(155, t);
-    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.9 * vel, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
-    o.connect(g); g.connect(this.master);
-    o.start(t); o.stop(t + 0.42);
-    const delay = Math.max(0, (t - ctx.currentTime) * 1000);
-    setTimeout(() => { beatEnv = Math.max(beatEnv, vel); }, delay);
-  },
-
-  noiseSrc(t, dur){
-    const ctx = this.ctx;
-    const src = ctx.createBufferSource();
-    src.buffer = this.noise;
-    src.loop = true;
-    const off = Math.random() * (this.noise.duration - 0.3);
-    src.start(t, Math.max(0, off)); src.stop(t + dur);
-    return src;
+    const kicks = this.voices.kicks;
+    this.kickIdx = (this.kickIdx + 1) % kicks.length;
+    const v = kicks[this.kickIdx];
+    const f = v.o.frequency;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(155, t);
+    f.exponentialRampToValueAtTime(45, t + 0.12);
+    const g = v.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(0.9 * vel, t + 0.005);
+    g.exponentialRampToValueAtTime(0.0001, t + 0.36);
+    // visual pulse is read back from the audio clock — no timers involved
+    this.kicks.push({ t, vel });
   },
 
   hat(t, vel){
-    const ctx = this.ctx;
-    const src = this.noiseSrc(t, 0.09);
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7600;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.11 * vel, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
-    src.connect(hp); hp.connect(g);
+    const hats = this.voices.hats;
+    this.hatIdx = (this.hatIdx + 1) % hats.length;
+    const v = hats[this.hatIdx];
+    const g = v.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(0.11 * vel, t + 0.004);
+    g.exponentialRampToValueAtTime(0.0001, t + 0.06);
     const side = (this.hatFlip = -(this.hatFlip || 1));
-    const pan = this.makePanner(side * 1.9, 0.7, side * 0.9);
-    if (pan){ g.connect(pan); pan.connect(this.master); } else { g.connect(this.master); }
+    if (v.pan) this.setPan(v.pan, side * 1.9, 0.7, side * 0.9);
   },
 
   clap(t){
-    const ctx = this.ctx;
-    const src = this.noiseSrc(t, 0.26);
-    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1700; bp.Q.value = 1.1;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.24, t + 0.004);
-    g.gain.exponentialRampToValueAtTime(0.08, t + 0.035);
-    g.gain.exponentialRampToValueAtTime(0.16, t + 0.06);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-    src.connect(bp); bp.connect(g);
-    const pan = this.makePanner(0.3, 2.4, 0.4);   // clap hangs overhead
-    if (pan){ g.connect(pan); pan.connect(this.master); pan.connect(this.delaySend); }
-    else { g.connect(this.master); g.connect(this.delaySend); }
+    const g = this.voices.clap.env.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(0.24, t + 0.004);
+    g.exponentialRampToValueAtTime(0.08, t + 0.035);
+    g.exponentialRampToValueAtTime(0.16, t + 0.06);
+    g.exponentialRampToValueAtTime(0.0001, t + 0.22);
+  },
+
+  // visual kick envelope, sampled from the audio clock (returns -1 when audio is idle)
+  beatEnvelope(){
+    if (!this.started || !this.ctx || this.ctx.state !== 'running') return -1;
+    const now = this.ctx.currentTime, ks = this.kicks;
+    while (ks.length && now - ks[0].t > 1.2) ks.shift();
+    let env = 0;
+    for (let i = 0; i < ks.length; i++){
+      const age = now - ks[i].t;
+      if (age >= 0){
+        const val = ks[i].vel * Math.exp(-age * 6.5);
+        if (val > env) env = val;
+      }
+    }
+    return env;
   },
 
   toggleMute(){
@@ -1262,11 +1356,30 @@ let baseScale = 1, hardMaxScale = 1, renderScale = 1;
    adaptive refresh rate — measure the display, aim for 60 / 90 / 120 Hz
    ------------------------------------------------------------------------- */
 const COMMON_HZ = [48, 60, 75, 90, 100, 120, 144, 165, 240];
-let displayHz = 60;             // measured display refresh, snapped to a common rate
+let measuredHz = 60;            // what the display link actually gives (snapped, from the probe)
+let forcedHz = parseFloat(params.get('hz') || '0') || 0;   // ?hz= override — shown separately in the HUD
 let targetFps = 60;             // what we hold: 60, 90 or 120
 let targetInterval = 1000 / 60;
 let probing = false;
 let calibrated = false;
+
+// HUD: measured display rate and the forced/target rate are two different chips
+function updateHzHud(){
+  if (hzEl) hzEl.textContent = `${Math.round(measuredHz)} HZ`;
+  if (!tgtEl) return;
+  let show = true, label = '', forced = false;
+  if (forcedHz > 0){ label = `FORCED ${targetFps}`; forced = true; }
+  else if (targetFps !== measuredHz){ label = `TGT ${targetFps}`; }
+  else show = false;
+  if (show){
+    tgtEl.textContent = label;
+    tgtEl.className = forced ? 'tgt forced' : 'tgt';
+    tgtEl.style.display = '';
+  } else {
+    tgtEl.style.display = 'none';
+  }
+  document.body.classList.toggle('has-tgt', show);
+}
 
 function snapDisplayHz(hz){
   let best = hz, err = 0.085;
@@ -1325,8 +1438,8 @@ function probeRefresh(samplesWanted = 36){
   });
 }
 
-function applyTarget(newTarget){
-  if (newTarget === targetFps && calibrated) return;
+function applyTarget(newTarget, force){
+  if (newTarget === targetFps && calibrated && !force){ updateHzHud(); return; }
   targetFps = newTarget;
   targetInterval = 1000 / targetFps;
   q = qTarget;
@@ -1334,24 +1447,34 @@ function applyTarget(newTarget){
   hardMaxScale = computeHardMax();
   renderScale = baseScale;
   resize();
-  win = { frames: 0, time: 0, slow: 0, max: 0 };
+  resetWin();
   slowWin = 0; fastWin = 0;
   fastNeeded = 4; cooldownUntil = 0; lastUpgradeAt = -1e9;
   calibrated = true;
+  updateHzHud();
 }
 
-function applyMeasuredHz(rawHz, forcedHz){
-  const forced = forcedHz > 0 ? forcedHz : (parseFloat(params.get('hz') || '0') || 0);
-  const hz = forced > 0 ? forced : snapDisplayHz(rawHz);
-  displayHz = hz;
-  if (hzEl) hzEl.textContent = `${Math.round(hz)} HZ`;
-  applyTarget(snapTarget(hz));
+// the probe always records the *measured* display rate; the target is derived from
+// the forced override when present, otherwise from the measurement
+function applyMeasuredHz(rawHz){
+  measuredHz = snapDisplayHz(rawHz);
+  const aim = forcedHz > 0 ? forcedHz : measuredHz;
+  applyTarget(snapTarget(aim));
+  updateHzHud();
+}
+
+// debug / benchmark hook: force a target without pretending it is the measured rate
+function setForcedHz(hz){
+  forcedHz = hz > 0 ? hz : 0;
+  const aim = forcedHz > 0 ? forcedHz : measuredHz;
+  applyTarget(snapTarget(aim), true);
+  updateHzHud();
 }
 
 // if a refresh target can't be held even at minimum quality, step down a cadence
 function fallbackTarget(){
   if (targetFps <= 60) return false;
-  const next = (targetFps === 120 && snapDisplayHz(displayHz) === 90) ? 90 : 60;
+  const next = (targetFps === 120 && measuredHz === 90) ? 90 : 60;
   applyTarget(next);
   return true;
 }
@@ -1440,16 +1563,20 @@ function readBands(dt){
   bands.bass = ease(bands.bass, b, 0.5, 0.09);
   bands.mid  = ease(bands.mid,  m, 0.4, 0.08);
   bands.high = ease(bands.high, h, 0.45, 0.12);
-  beatEnv *= Math.exp(-dt * 6.5);
-  if (beatEnv < 0.001) beatEnv = 0;
+  // kick pulse comes straight from the audio clock (no setTimeout callbacks)
+  const ke = synth.beatEnvelope();
+  if (ke >= 0){
+    beatEnv = ke;
+  } else {
+    beatEnv *= Math.exp(-dt * 6.5);
+    if (beatEnv < 0.001) beatEnv = 0;
+  }
 }
 
 /* =========================================================================
    camera math
    ========================================================================= */
-function norm(v){ const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; }
-function cross(a, b){ return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
-function sub(a, b){ return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+// (camera math is scalar + in-place: see tick())
 
 /* =========================================================================
    main loop
@@ -1461,9 +1588,12 @@ let orbitT = 0;                 // world clock — accelerated by hyperjumps
 let roll = 0, prevYaw = 0.62;   // banking roll + previous yaw for velocity
 
 let last = performance.now();
-let win = { frames: 0, time: 0, slow: 0, max: 0 };   // 0.5 s frame-cadence window
+let win = { frames: 0, time: 0, slow: 0, max: 0 };   // 0.5 s frame-cadence window (reused, never re-allocated)
 let slowWin = 0, fastWin = 0;
 let fastNeeded = 4, cooldownUntil = 0, lastUpgradeAt = -1e9;
+let pulseScale = -1, pulseOpacity = -1, lastFpsTxt = '', lastResTxt = '';
+
+function resetWin(){ win.frames = 0; win.time = 0; win.slow = 0; win.max = 0; }
 
 function frame(now){
   requestAnimationFrame(frame);
@@ -1476,7 +1606,7 @@ function tick(now){
   last = now;
   // measure the real frame cadence against the refresh target
   if (rawDt > 250){
-    win = { frames: 0, time: 0, slow: 0, max: 0 };   // tab was asleep — ignore the gap
+    resetWin();                                      // tab was asleep — ignore the gap
   } else if (rawDt > 0){
     win.frames++; win.time += rawDt;
     if (rawDt > targetInterval * 1.4) win.slow++;
@@ -1537,16 +1667,17 @@ function tick(now){
   const cz = distNow * cp * Math.cos(yawNow);
   camPos[0] = cx; camPos[1] = cy; camPos[2] = cz;
 
-  // look-at basis (columns: right, up, forward), rolled like a banking camera
-  const fwd = norm([-cx, -cy, -cz]);
-  const right0 = norm(cross(fwd, [0, 1, 0]));
-  const up0 = cross(right0, fwd);
+  // look-at basis (columns: right, up, forward), rolled like a banking camera.
+  // Scalar math on purpose: the hot loop allocates nothing, so it never feeds the GC.
+  const fl = Math.hypot(cx, cy, cz) || 1;
+  const fx = -cx / fl, fy = -cy / fl, fz = -cz / fl;
+  const rl = Math.hypot(fz, fx) || 1;
+  const rx0 = -fz / rl, rz0 = fx / rl;                    // right0 = normalize(cross(fwd, up))
+  const ux0 = -rz0 * fy, uy0 = rz0 * fx - rx0 * fz, uz0 = rx0 * fy;   // up0 = cross(right0, fwd)
   const cr = Math.cos(roll), sr = Math.sin(roll);
-  const right = [right0[0]*cr + up0[0]*sr, right0[1]*cr + up0[1]*sr, right0[2]*cr + up0[2]*sr];
-  const up = [up0[0]*cr - right0[0]*sr, up0[1]*cr - right0[1]*sr, up0[2]*cr - right0[2]*sr];
-  camMat[0] = right[0]; camMat[1] = right[1]; camMat[2] = right[2];
-  camMat[3] = up[0];    camMat[4] = up[1];    camMat[5] = up[2];
-  camMat[6] = fwd[0];   camMat[7] = fwd[1];   camMat[8] = fwd[2];
+  camMat[0] = rx0 * cr + ux0 * sr; camMat[1] = uy0 * sr;             camMat[2] = rz0 * cr + uz0 * sr;
+  camMat[3] = ux0 * cr - rx0 * sr; camMat[4] = uy0 * cr;             camMat[5] = uz0 * cr - rz0 * sr;
+  camMat[6] = fx;                  camMat[7] = fy;                   camMat[8] = fz;
 
   // the band is anchored in the world; the listener rides the camera
   if (started) synth.updateListener(camPos, camMat);
@@ -1576,17 +1707,24 @@ function tick(now){
 
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-  // ---- hud ----
+  // ---- hud (style/text writes only when the value actually changed) ----
   const ps = 1 + beatEnv * 1.1 + bands.bass * 0.5;
-  pulseEl.style.transform = `scale(${ps.toFixed(3)})`;
-  pulseEl.style.opacity = (0.45 + Math.max(beatEnv, bands.bass) * 0.55).toFixed(3);
+  if (Math.abs(ps - pulseScale) > 0.004){
+    pulseScale = ps;
+    pulseEl.style.transform = `scale(${ps.toFixed(3)})`;
+  }
+  const po = Math.round((0.45 + Math.max(beatEnv, bands.bass) * 0.55) * 20) / 20;
+  if (po !== pulseOpacity){
+    pulseOpacity = po;
+    pulseEl.style.opacity = po.toFixed(2);
+  }
 
   // ---- refresh-rate controller: hold 60 / 90 / 120 FPS with the least visible cost ----
   if (win.time >= 500){
     const fps = win.frames * 1000 / win.time;
     const slowRatio = win.slow / Math.max(1, win.frames);
     const hitch = win.max > 150;                 // one-off stall (GC, audio init, tab wake): not a trend
-    win = { frames: 0, time: 0, slow: 0, max: 0 };
+    resetWin();
 
     if (calibrated && !hitch){
       // the display is handing us more frames than we asked for → aim higher
@@ -1619,8 +1757,10 @@ function tick(now){
       slowWin = 0; fastWin = 0;
     }
 
-    fpsEl.textContent = `${Math.round(fps)} FPS`;
-    resEl.textContent = `${Math.round(renderScale * 100)}%`;
+    const fTxt = `${Math.round(fps)} FPS`;
+    if (fTxt !== lastFpsTxt){ lastFpsTxt = fTxt; fpsEl.textContent = fTxt; }
+    const rTxt = `${Math.round(renderScale * 100)}%`;
+    if (rTxt !== lastResTxt){ lastResTxt = rTxt; resEl.textContent = rTxt; }
   }
 }
 
@@ -1633,10 +1773,14 @@ if (AUTO){
   hud.classList.remove('hide');
   sndEl.textContent = 'SOUND OFF';
 }
-// paint one frame immediately, then spend ~0.5 s measuring the display refresh rate
+// paint one frame immediately, then spend ~0.5 s measuring the display refresh rate.
+// The audio graph is pre-warmed while the probe waits for frames, so pressing Enter
+// never has to construct an AudioContext (≈130 ms) or build nodes on a rendered frame.
 last = performance.now() - 16.7;
 tick(last);
-probeRefresh(36).then((rawHz) => {
+const firstProbe = probeRefresh(36);
+setTimeout(() => { if (!synth.prepared && !synth.started){ try { synth.prepare(); } catch (_) {} } }, 20);
+firstProbe.then((rawHz) => {
   applyMeasuredHz(rawHz);
   last = performance.now();
   requestAnimationFrame(frame);
@@ -1648,10 +1792,12 @@ window.__hyperform = {
   get time(){ return T; }, get power(){ return curPower; },
   get tier(){ return tier.name; }, get q(){ return q; }, get qTarget(){ return qTarget; },
   get scale(){ return renderScale; }, get baseScale(){ return baseScale; }, get hardMax(){ return hardMaxScale; },
-  get hz(){ return displayHz; }, get target(){ return targetFps; }, get calibrated(){ return calibrated; },
+  get hz(){ return measuredHz; }, get measuredHz(){ return measuredHz; }, get forcedHz(){ return forcedHz; },
+  get target(){ return targetFps; }, get calibrated(){ return calibrated; },
   get warping(){ return warp >= 0; },
-  setHz(hz){ applyMeasuredHz(hz, hz); },
+  setHz(hz){ setForcedHz(hz); },
   stepDown(){ return degrade(); }, stepUp(){ return upgrade(); },
+  forceScale(s){ baseScale = s; hardMaxScale = s; renderScale = s; resize(); },
 };
 })();
 </script>
