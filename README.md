@@ -2,6 +2,8 @@
 
 **A living fractal, sculpted in real time by mathematics — and by the music it makes for itself.**
 
+🎧 **Live:** https://hyperform-five.vercel.app · 💻 **Repo:** https://github.com/sathwikio/hyperform
+
 One file (`index.html`), zero dependencies. Open it in any modern browser (Chrome, Edge, Safari, Firefox) and press **Enter**.
 
 ## What's inside
