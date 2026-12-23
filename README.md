@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://hyperform-five.vercel.app"><img alt="Live demo" src="https://img.shields.io/badge/LIVE_DEMO-PLAY_NOW-ff6a3d?style=for-the-badge&labelColor=0b0a10"></a>
-  <img alt="One file, 70 KB" src="https://img.shields.io/badge/ONE_FILE-70_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
+  <img alt="One file, 83 KB" src="https://img.shields.io/badge/ONE_FILE-83_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/DEPENDENCIES-0-4dd6ff?style=for-the-badge&labelColor=0b0a10">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/LICENSE-MIT-3ddc84?style=for-the-badge&labelColor=0b0a10"></a>
 </p>
@@ -78,6 +78,8 @@ npx vercel --prod
 | **F** | Fullscreen |
 | **R** | Reset view |
 
+On a phone, a translucent dock appears once you enter: **EMBER / ABYSS / ACID** (active world glows), **WARP**, and a mute toggle. It sits above the HUD line, stays out of the way, and only renders on coarse-pointer devices — desktop sees no new UI at all.
+
 URL flags: `?auto=1` skips the intro and runs silent · `?time=12` offsets the world clock · `?hz=120` forces a refresh target (the HUD keeps the **measured** display rate and the **forced** target as separate chips, e.g. `60 FPS · 60 HZ · FORCED 120`).
 
 ## Under the hood
@@ -89,10 +91,17 @@ The whole app is inlined in `index.html` — no frameworks, no textures, no samp
 - Depth-tested around the fractal: tilted particle ring, 7 orbiting shards, a 17-step dust field, arena floor, gas giant + moon, 3-layer starfield, nebula band
 - Orbit-trap palettes, filmic tone map, vignette, grain
 
-**The band** — Web Audio only. 92 BPM, Dm7 → B♭maj7 → Fmaj7 → Cmaj7.
-- Detuned saw pads, sine sub bass, triangle/saw plucks, synthesized kick, noise clap and hats
-- Tempo-synced feedback delay, bus compressor, a slow breathing "space wind" bed
-- HRTF-panned plucks, hats and clap with the `AudioListener` locked to the orbit camera
+**Three worlds, three soundscapes** — Web Audio only. Same pooled voices, different grooves and timbres:
+
+| | EMBER | ABYSS | ACID |
+| :-- | :-- | :-- | :-- |
+| tempo | 92 BPM | 78 BPM, half-time | 126 BPM, four-on-the-floor |
+| progression | Dm7 → B♭maj7 → Fmaj7 → Cmaj7 | Dm(add9) → B♭maj7 → Gm7 → A7sus4 | Am7 → Fmaj7 → Dm7 → Em7 |
+| groove | broken kick, warm arps, backbeat clap | sparse kick, long sub, sonar pings in the delay | 16th acid bass, octave-jumping resonant plucks, offbeat hats |
+| colour | 520 Hz pads, 2.8 kHz pluck sweep | 320 Hz pads, 1.4 kHz pluck sweep, 1.7 kHz damped delay | 780 Hz resonant bass, Q 11 plucks, 3.2 kHz delay |
+
+- **Smooth switches**: the groove lands on the next 16th-note boundary; delay time/feedback/mix, wind tone and the pad crossfade glide with `setTargetAtTime`; ringing notes decay on their own. The visuals cross-fade palette and fractal fold weights over ~0.9 s (`uModeFrom → uMode`, `uBlend`), so a world change is a morph in both senses
+- Detuned saw pads, sine sub bass, triangle/saw plucks, synthesized kick, noise clap and hats, HRTF-panned with the `AudioListener` locked to the orbit camera
 - **Pre-warmed and pooled**: the whole graph is built once while the context is suspended during the intro, and every voice is a persistent node set that gets re-triggered. Pressing Enter only resumes the context (no 130 ms `AudioContext` construction on a rendered frame), and playing a note creates zero nodes — the benchmark counts ~10 nodes per 20 s session instead of ~1,170
 - The kick pulse on screen is read back from the audio clock, not from `setTimeout`
 
@@ -119,19 +128,19 @@ node bench/benchmark.mjs --headed     # real compositor + display link
 node bench/benchmark.mjs --control    # blank page: the machine's own frame-jitter floor
 ```
 
-`1% low` = average FPS of the slowest 1% of frames. Same machine (Apple M5, 1440×900, Chrome, Metal), before → after the frame-spike work:
+`1% low` = average FPS of the slowest 1% of frames. Same machine (Apple M5, 1440×900, Chrome, Metal), before → after the frame-spike work, then re-run after the three world soundscapes, cross-fades and touch dock:
 
-| | before | after |
-| :-- | --: | --: |
-| **1% low — headless (gate ≥ 54)** | 37.7 | **59.5** |
-| **1% low — headed (real display link)** | 35.5 | **53.7** |
-| 0.1% low — headless | 13.3 | 59.5 |
-| worst frame — headless | 133.3 ms | 16.8 ms |
-| worst frame — headed | 133.3 ms | 18.7 ms |
-| frames > 20 ms / 33 ms | 1 / 1 | 0 / 0 |
-| main-thread long tasks | 1 (128 ms) | 0 |
-| audio nodes created during session | 1,168 | 10 (two whooshes) |
-| blank-page control, headless / headed | 59.5 / 53.5 | 59.5 / 53.5 |
+| | before | after spike fix | after worlds + dock |
+| :-- | --: | --: | --: |
+| **1% low — headless (gate ≥ 54)** | 37.7 | **59.5** | **59.5** |
+| **1% low — headed (real display link)** | 35.5 | 53.7 | 53.4–53.7 |
+| 0.1% low — headless | 13.3 | 59.5 | 59.5 |
+| worst frame — headless | 133.3 ms | 16.8 ms | 16.8 ms |
+| worst frame — headed | 133.3 ms | 18.7 ms | 18.8 ms |
+| frames > 20 ms / 33 ms | 1 / 1 | 0 / 0 | 0 / 0 |
+| main-thread long tasks | 1 (128 ms) | 0 | 0 |
+| audio nodes created during session | 1,168 | 10 (two whooshes) | 10 (two whooshes) |
+| blank-page control, headless / headed | 59.5 / 53.5 | 59.5 / 53.5 | 59.5 / 53.5 |
 
 What the investigation found:
 - **The spike was `new AudioContext()` on the Enter click** — 128 ms on the main thread, a 133 ms frame. Pre-warming the suspended graph during the intro probe removed it; Enter now costs one `resume()`.
