@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://hyperform-five.vercel.app"><img alt="Live demo" src="https://img.shields.io/badge/LIVE_DEMO-PLAY_NOW-ff6a3d?style=for-the-badge&labelColor=0b0a10"></a>
-  <img alt="One file, 52 KB" src="https://img.shields.io/badge/ONE_FILE-52_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
+  <img alt="One file, 58 KB" src="https://img.shields.io/badge/ONE_FILE-58_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/DEPENDENCIES-0-4dd6ff?style=for-the-badge&labelColor=0b0a10">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/LICENSE-MIT-3ddc84?style=for-the-badge&labelColor=0b0a10"></a>
 </p>
@@ -50,6 +50,8 @@ Press `Space` or double-click. The camera dives, the whole world speeds up, the 
 
 **Live → [hyperform-five.vercel.app](https://hyperform-five.vercel.app)** — hit **Enter**, turn it up.
 
+On a phone: drag to orbit, pinch to zoom, double-tap to hyperjump. It picks its own quality tier from the device and screen, swaps the keyboard hints for gesture hints, and ships a web manifest + icons so **Add to Home Screen** runs it fullscreen like an app.
+
 Locally there is nothing to install:
 
 ```bash
@@ -67,9 +69,9 @@ npx vercel --prod
 
 | Input | Action |
 | :-- | :-- |
-| **Drag** (flick and release) | Orbit — coasts to a stop, banks into turns |
+| **Drag** / one-finger flick | Orbit — coasts to a stop, banks into turns |
 | **Scroll** / pinch | Zoom |
-| **Space** / double-click | Hyperjump |
+| **Space** / double-click / double-tap | Hyperjump |
 | **1** **2** **3** | EMBER · ABYSS · ACID |
 | **M** | Mute |
 | **H** | Hide HUD |
@@ -80,7 +82,7 @@ URL flags: `?auto=1` skips the intro and runs silent · `?time=12` offsets the w
 
 ## Under the hood
 
-Everything is inlined in `index.html`. No frameworks, no assets, no network requests.
+The whole app is inlined in `index.html` — no frameworks, no textures, no samples, no network requests. (The manifest and home-screen icons are optional extras for installing it as an app.)
 
 **The world** — a single `gl.drawArrays` per frame, all analytic.
 - Mandelbulb distance estimator: 7 folds, 108 march steps, 4-tap tetrahedral normals, 34-step soft shadows, 5-tap ambient occlusion
@@ -94,7 +96,7 @@ Everything is inlined in `index.html`. No frameworks, no assets, no network requ
 
 **The glue** — a 1024-point FFT gives bass, mid and high; a kick envelope is scheduled off the drum machine. Those four numbers come back as shape, light, sparks and camera shake.
 
-**The frame budget** — targets ~1.15 MP, watches FPS, drops render scale 14% at a time below 36 FPS and climbs back above 56. Measured 60 FPS at 94–98% on an Apple M5 MacBook Air at 1440×900, 74% at 1920×1080@2×, and 60 FPS on a 390×844 phone viewport.
+**The frame budget** — auto-detects the device on load and picks a tier: desktop ~1.15 MP at full shader detail, touch ~0.8 MP with lighter march/shadow/dust loops, low-memory phones ~0.48 MP lighter still. A FPS watchdog then trims render scale 14% at a time below 36 FPS, drops shader detail if it bottoms out, and climbs back above 56. Measured 60 FPS at 94–98% on an Apple M5 MacBook Air at 1440×900, 74% at 1920×1080@2×, and 60 FPS on 320–390 px phone viewports, landscape included.
 
 ## License
 
