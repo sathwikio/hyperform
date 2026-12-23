@@ -1,0 +1,1376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#040307">
+<title>HYPERFORM — a fractal that sings</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0' stop-color='%23ffe2b8'/%3E%3Cstop offset='.5' stop-color='%23ff5f8f'/%3E%3Cstop offset='1' stop-color='%2362d9ff'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='14' fill='url(%23g)'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --ink:#f4efe6;
+    --dim:rgba(244,239,230,.56);
+    --faint:rgba(244,239,230,.28);
+    --line:rgba(244,239,230,.16);
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "Avenir Next", "Futura", "Century Gothic", "Helvetica Neue", system-ui, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{
+    margin:0;height:100%;background:#040307;color:var(--ink);overflow:hidden;
+    font-family:var(--mono);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+    overscroll-behavior:none;user-select:none;-webkit-user-select:none;
+  }
+  canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;background:#040307}
+  canvas#gl.drag{cursor:grabbing}
+
+  /* ---------- HUD ---------- */
+  #hud{position:fixed;inset:0;z-index:5;pointer-events:none;font-size:11px;letter-spacing:.18em;text-transform:uppercase;
+       transition:opacity .5s ease;text-shadow:0 1px 12px rgba(0,0,0,.8)}
+  #hud.hide{opacity:0}
+  #hud .tl,#hud .tr,#hud .bl,#hud .br{position:absolute;display:flex;align-items:center;gap:12px;color:var(--dim);white-space:nowrap}
+  #hud .tl{top:22px;left:26px;color:var(--ink);font-weight:600}
+  #hud .tr{top:22px;right:26px}
+  #hud .bl{bottom:22px;left:26px;font-size:10px;letter-spacing:.16em;color:var(--faint)}
+  #hud .br{bottom:22px;right:26px;font-size:10px;color:var(--faint);font-variant-numeric:tabular-nums}
+  #hud .sep{width:3px;height:3px;border-radius:50%;background:var(--faint);display:inline-block}
+  #pulse{width:7px;height:7px;border-radius:50%;background:#ffb37a;box-shadow:0 0 12px #ff8a4d,0 0 28px rgba(255,138,77,.5);display:inline-block;will-change:transform}
+  #modeName{color:var(--ink)}
+
+  /* ---------- Intro ---------- */
+  #intro{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:28px;
+         background:radial-gradient(120% 95% at 50% 42%, rgba(6,4,14,.30) 0%, rgba(4,3,7,.74) 58%, rgba(4,3,7,.93) 100%);
+         transition:opacity .9s ease, visibility .9s ease;}
+  #intro.hidden{opacity:0;visibility:hidden;pointer-events:none}
+  #intro .wrap{max-width:980px;width:100%;text-align:center;display:flex;flex-direction:column;align-items:center;gap:0}
+  .kicker{font-size:10px;letter-spacing:.34em;color:var(--dim);text-transform:uppercase;margin-bottom:26px;
+          display:flex;align-items:center;gap:14px}
+  .kicker::before,.kicker::after{content:"";width:34px;height:1px;background:var(--line)}
+  h1{
+    margin:0;font-family:var(--sans);font-weight:800;font-size:clamp(3.2rem,12.5vw,10rem);line-height:.88;
+    letter-spacing:.055em;padding-left:.055em;
+    background:linear-gradient(100deg,#ffe2b8 0%,#ff8f5e 30%,#ff5f8f 52%,#b76bff 74%,#62d9ff 100%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    filter:drop-shadow(0 0 34px rgba(255,120,90,.22));
+  }
+  .tag{margin:30px 0 0;max-width:34em;font-family:var(--sans);font-weight:400;font-size:clamp(.95rem,2.1vw,1.18rem);
+       line-height:1.55;color:rgba(244,239,230,.8);letter-spacing:.01em}
+  .tag em{font-style:normal;color:var(--ink)}
+  #enter{
+    pointer-events:auto;margin-top:44px;appearance:none;cursor:pointer;
+    font-family:var(--mono);font-size:12px;letter-spacing:.3em;text-transform:uppercase;color:var(--ink);
+    background:rgba(244,239,230,.04);border:1px solid rgba(244,239,230,.38);border-radius:999px;
+    padding:17px 38px 17px 42px;display:inline-flex;align-items:center;gap:14px;
+    transition:background .25s, border-color .25s, transform .25s, box-shadow .25s;
+  }
+  #enter:hover{background:rgba(244,239,230,.12);border-color:rgba(244,239,230,.85);transform:translateY(-1px);
+               box-shadow:0 0 40px rgba(255,150,100,.22)}
+  #enter:focus-visible{outline:2px solid #ffb37a;outline-offset:4px}
+  #enter .arr{display:inline-block;transition:transform .25s}
+  #enter:hover .arr{transform:translateX(4px)}
+  .keys{margin-top:42px;display:flex;flex-wrap:wrap;justify-content:center;gap:10px 22px;font-size:10px;
+        letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+  .keys span{display:inline-flex;align-items:center;gap:8px}
+  kbd{font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;color:var(--ink);
+      border:1px solid var(--line);border-radius:5px;padding:4px 7px;background:rgba(244,239,230,.04)}
+  .foot{margin-top:34px;font-size:9.5px;letter-spacing:.22em;text-transform:uppercase;color:var(--faint)}
+
+  /* ---------- Error ---------- */
+  #err{position:fixed;inset:0;z-index:50;display:none;place-items:center;background:rgba(4,3,7,.94);padding:32px;text-align:center}
+  #err.show{display:grid}
+  #err .box{max-width:680px}
+  #err h2{font-family:var(--sans);font-weight:700;letter-spacing:.06em;font-size:1.4rem;margin:0 0 14px}
+  #err pre{font-size:11px;line-height:1.6;color:var(--dim);white-space:pre-wrap;text-align:left;max-height:40vh;overflow:auto;
+           border:1px solid var(--line);border-radius:10px;padding:16px;background:rgba(255,255,255,.03)}
+
+  @media (max-width:720px){
+    #hud .bl{display:none}
+    #hud .tl{left:16px;top:16px;font-size:10px;gap:8px}
+    #hud .tr{right:16px;top:16px;gap:10px;font-size:10px}
+    #hud .tr .sep,#hud .tr .bpm{display:none}
+    #hud .br{right:16px;bottom:16px}
+    .keys{gap:8px 14px}
+    #enter{margin-top:34px}
+    #intro{padding:20px}
+    h1{font-size:clamp(2.1rem,11.4vw,10rem)}
+    .kicker{font-size:8.5px;letter-spacing:.2em;margin-bottom:18px;gap:9px}
+    .kicker::before,.kicker::after{width:16px}
+    .tag{margin-top:22px;font-size:.95rem;padding:0 4px}
+  }
+  @media (max-height:560px){
+    .tag{display:none}
+    .kicker{margin-bottom:14px}
+    #enter{margin-top:24px}
+    .keys{margin-top:22px}
+    .foot{display:none}
+  }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A real-time raymarched fractal reacting to generative music"></canvas>
+
+<div id="hud" class="hide">
+  <div class="tl"><span id="pulse"></span>HYPERFORM</div>
+  <div class="tr"><span id="modeName">01 / EMBER</span><span class="sep"></span><span class="bpm">92 BPM</span><span class="sep"></span><span id="snd">SOUND OFF</span></div>
+  <div class="bl">DRAG ORBIT &nbsp;·&nbsp; SCROLL ZOOM &nbsp;·&nbsp; SPACE WARP &nbsp;·&nbsp; 1 2 3 FORM &nbsp;·&nbsp; M SOUND &nbsp;·&nbsp; H HUD &nbsp;·&nbsp; F FULLSCREEN &nbsp;·&nbsp; R RESET</div>
+  <div class="br"><span id="fps">60 FPS</span><span class="sep"></span><span id="res">100%</span></div>
+</div>
+
+<div id="intro">
+  <div class="wrap">
+    <div class="kicker">Experiment 001 &nbsp;·&nbsp; WebGL2 × WebAudio</div>
+    <h1>HYPERFORM</h1>
+    <p class="tag">A living fractal, sculpted in real time by mathematics — <em>and by the music it makes for itself.</em></p>
+    <button id="enter" type="button">Enter <span class="arr">→</span></button>
+    <div class="keys">
+      <span><kbd>DRAG</kbd> orbit</span>
+      <span><kbd>SCROLL</kbd> zoom</span>
+      <span><kbd>SPACE</kbd> warp</span>
+      <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> form</span>
+      <span><kbd>M</kbd> sound</span>
+      <span><kbd>H</kbd> hud</span>
+    </div>
+    <div class="foot">Headphones recommended</div>
+  </div>
+</div>
+
+<div id="err"><div class="box"><h2>It needs WebGL2 to come alive.</h2><pre id="errmsg"></pre></div></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =========================================================================
+   HYPERFORM
+   - raymarched Mandelbulb family (3 forms), orbit-trap palettes, soft shadows
+   - generative synth: pads, sub bass, plucks, drums, tempo-synced delay
+   - the analyser drives the fractal: bass warps the power, kicks flash the core
+   ========================================================================= */
+
+const VERT = `#version 300 es
+void main(){
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FRAG = `#version 300 es
+precision highp float;
+
+uniform vec2  uRes;
+uniform float uTime;
+uniform float uOrbit;     // world clock — speeds up during a hyperjump
+uniform float uWarp;      // 0..1 hyperjump intensity
+uniform vec3  uCamPos;
+uniform mat3  uCamMat;
+uniform float uFov;
+uniform float uPower;
+uniform float uMode;
+uniform float uBass;
+uniform float uMid;
+uniform float uHigh;
+uniform float uBeat;
+uniform float uGlow;
+
+out vec4 fragColor;
+
+mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+
+float hash13(vec3 p){
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+
+vec3 hash33(vec3 p){
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+float vnoise(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float n = mix(
+    mix(mix(hash13(i + vec3(0,0,0)), hash13(i + vec3(1,0,0)), f.x),
+        mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x),
+        mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z);
+  return n;
+}
+
+float fbm(vec3 p){
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 4; i++){
+    s += a * vnoise(p);
+    p = p * 2.03 + 17.1;
+    a *= 0.5;
+  }
+  return s;
+}
+
+vec3 palette(float t){
+  vec3 a, b, c, d;
+  if (uMode < 0.5){            // EMBER — gold, coral, magenta
+    a = vec3(0.58, 0.24, 0.17); b = vec3(0.47, 0.33, 0.27);
+    c = vec3(1.00, 1.00, 0.86); d = vec3(0.02, 0.19, 0.46);
+  } else if (uMode < 1.5){     // ABYSS — indigo, cyan, violet
+    a = vec3(0.20, 0.34, 0.60); b = vec3(0.30, 0.34, 0.44);
+    c = vec3(1.00, 0.90, 1.00); d = vec3(0.56, 0.33, 0.12);
+  } else {                     // ACID — lime, chartreuse, amber
+    a = vec3(0.27, 0.45, 0.21); b = vec3(0.34, 0.39, 0.25);
+    c = vec3(0.90, 1.00, 0.80); d = vec3(0.25, 0.60, 0.05);
+  }
+  return a + b * cos(6.2831853 * (c * t + d));
+}
+
+vec3 saturateColor(vec3 c, float s){
+  return mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, s);
+}
+
+// distance estimator + orbit trap
+vec2 map(vec3 p){
+  vec3 z = p;
+  float dr = 1.0;
+  float r = 0.0;
+  float trap = 1e5;
+  float tw = 0.0;
+  if (uMode > 0.5 && uMode < 1.5) tw = 0.26 * sin(uTime * 0.11);
+  if (uMode >= 1.5)              tw = 0.20 * sin(uTime * 0.09 + 1.0);
+
+  for (int i = 0; i < 7; i++){
+    r = length(z);
+    if (r > 2.0) break;
+    float rr = max(r, 1e-5);
+    float theta = acos(clamp(z.z / rr, -1.0, 1.0));
+    float phi = atan(z.y, z.x);
+    float zr = pow(rr, uPower);
+    dr = pow(rr, uPower - 1.0) * uPower * dr + 1.0;
+    theta *= uPower;
+    phi *= uPower;
+    z = zr * vec3(sin(theta) * cos(phi), sin(phi) * sin(theta), cos(theta));
+    z += p;
+    if (uMode > 0.5 && uMode < 1.5) z.xz *= rot(tw * float(i + 1));
+    else if (uMode >= 1.5)          z.xy *= rot(tw * float(i + 1));
+    trap = min(trap, length(z));
+  }
+  float d = 0.5 * log(max(r, 1e-5)) * r / dr;
+  return vec2(d, trap);
+}
+
+vec3 calcNormal(vec3 p, float eps){
+  const vec2 e = vec2(1.0, -1.0) * 0.5773;
+  return normalize(
+    e.xyy * map(p + e.xyy * eps).x +
+    e.yyx * map(p + e.yyx * eps).x +
+    e.yxy * map(p + e.yxy * eps).x +
+    e.xxx * map(p + e.xxx * eps).x);
+}
+
+float softShadow(vec3 ro, vec3 rd, float mint, float maxt, float k){
+  float res = 1.0;
+  float t = mint;
+  for (int i = 0; i < 34; i++){
+    float h = map(ro + rd * t).x;
+    res = min(res, k * h / t);
+    t += clamp(h, 0.012, 0.22);
+    if (res < 0.004 || t > maxt) break;
+  }
+  return clamp(res, 0.0, 1.0);
+}
+
+float calcAO(vec3 p, vec3 n){
+  float occ = 0.0, sca = 1.0;
+  for (int i = 0; i < 5; i++){
+    float h = 0.012 + 0.13 * float(i) * 0.25;
+    float d = map(p + n * h).x;
+    occ += (h - d) * sca;
+    sca *= 0.86;
+  }
+  return clamp(1.0 - 2.1 * occ, 0.0, 1.0);
+}
+
+// march inside a bounding sphere around the origin
+vec2 march(vec3 ro, vec3 rd){
+  float b = dot(ro, rd);
+  float c = dot(ro, ro) - 1.58 * 1.58;
+  float h = b * b - c;
+  if (h < 0.0) return vec2(-1.0, 0.0);
+  h = sqrt(h);
+  float t = max(0.0, -b - h);
+  float tmax = -b + h;
+  for (int i = 0; i < 108; i++){
+    vec2 m = map(ro + rd * t);
+    if (m.x < 0.0007 * (1.0 + t * 0.35)) return vec2(t, m.y);
+    t += m.x * 0.84;
+    if (t > tmax) break;
+  }
+  return vec2(-1.0, 0.0);
+}
+
+/* -------------------------------------------------------------------------
+   THE WORLD — a sky, a gas giant, an arena floor, an orbital ring, moons,
+   floating shards and drifting dust. Everything is depth-aware against the
+   raymarched fractal so the whole place reads as one 3D space.
+   ------------------------------------------------------------------------- */
+
+vec3 stars(vec3 rd){
+  vec3 acc = vec3(0.0);
+  for (int k = 0; k < 3; k++){
+    float sc = k == 0 ? 60.0 : (k == 1 ? 105.0 : 165.0);
+    float seed = float(k) * 7.31 + 1.0;
+    vec3 p = rd * sc + seed;
+    vec3 id = floor(p);
+    vec3 f = fract(p) - 0.5;
+    vec3 h = hash33(id + seed);
+    float d = length(f - (h - 0.5) * 0.55);
+    float size = k == 0 ? 0.085 : (k == 1 ? 0.07 : 0.055);
+    float pick = step(k == 0 ? 0.82 : (k == 1 ? 0.88 : 0.93), h.x);
+    float s = smoothstep(size, 0.0, d) * pick;
+    float tw = 0.58 + 0.42 * sin(uTime * (0.8 + h.y * 2.6) + h.z * 50.0);
+    vec3 tint = mix(vec3(0.72, 0.84, 1.0), vec3(1.0, 0.84, 0.66), h.y);
+    float amp = k == 0 ? 1.7 : (k == 1 ? 0.95 : 0.6);
+    acc += tint * s * tw * amp;
+  }
+  return acc;
+}
+
+vec3 nebula(vec3 rd){
+  vec3 bn = normalize(vec3(0.42, 0.86, 0.28));
+  float b = dot(rd, bn);
+  float band = exp(-b * b / 0.14);
+  vec3 q = rd * 2.3 + vec3(0.0, 0.0, uTime * 0.012);
+  float n  = fbm(q);
+  float n2 = fbm(q * 2.1 + 5.0);
+  float n3 = fbm(rd * 5.2 - vec3(uTime * 0.010, 2.0, 0.0));
+  vec3 col = saturateColor(palette(0.62), 1.15) * smoothstep(0.40, 0.86, n) * (0.28 + 0.95 * band) * (0.45 + 0.85 * n2) * 0.30;
+  col += saturateColor(palette(0.15), 1.15) * smoothstep(0.50, 0.92, n2) * band * 0.26;
+  col += saturateColor(palette(0.84), 1.15) * smoothstep(0.58, 0.95, n3) * (0.22 + 0.65 * band) * 0.18;
+  return col;
+}
+
+vec3 planet(vec3 ro, vec3 rd, vec3 P, float R, float seed){
+  vec3 oc = ro - P;
+  float b = dot(oc, rd);
+  float c = dot(oc, oc) - R * R;
+  float h = b * b - c;
+  float tca = -b;
+  float dmin = sqrt(max(0.0, dot(oc, oc) - tca * tca));
+  float halo = exp(-max(dmin - R, 0.0) / (R * 0.055));
+  vec3 col = vec3(0.0);
+
+  if (h > 0.0 && tca > 0.0){
+    float t = -b - sqrt(h);
+    if (t > 0.0){
+      vec3 p = ro + rd * t;
+      vec3 n = normalize(p - P);
+      vec3 sun = normalize(vec3(-0.45, 0.55, -0.55));
+      float day = smoothstep(-0.22, 0.62, dot(n, sun));
+      float lat = n.y;
+      float bands  = fbm(vec3(lat * 6.5 + seed, n.x * 1.5 + seed, n.z * 1.5));
+      float bands2 = fbm(vec3(lat * 15.0 + seed * 2.0, n.x * 2.4, n.z * 2.4));
+      vec3 cA = saturateColor(palette(0.18 + seed * 0.13), 1.2);
+      vec3 cB = saturateColor(palette(0.62 + seed * 0.10), 1.2);
+      vec3 base = mix(cA, cB, smoothstep(0.36, 0.64, bands));
+      base *= 0.52 + 0.72 * bands2;
+      float storm = smoothstep(0.20, 0.0, length(vec2(n.x - 0.38, n.y + 0.22)));
+      base = mix(base, cB * 1.25, storm * 0.55);
+      col = base * day * 1.15;
+      col += cB * 0.045 * (1.0 - day);
+      float rim = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 3.0);
+      col += mix(cB, vec3(1.0), 0.35) * rim * (0.22 + 0.78 * smoothstep(-0.3, 0.4, dot(n, sun))) * 0.95;
+    }
+  }
+  col += saturateColor(palette(0.55 + seed * 0.1), 1.25) * halo * (h > 0.0 ? 0.22 : 0.42);
+  return col;
+}
+
+vec3 sky(vec3 ro, vec3 rd){
+  vec3 col = nebula(rd) + stars(rd);
+  col += planet(ro, rd, vec3(-24.0, 8.5, -38.0), 11.0, 0.0);
+  col += planet(ro, rd, vec3(21.0, 15.0, -33.0), 2.3, 0.55);
+  return col;
+}
+
+// glowing arena floor far below the fractal
+vec3 arena(vec3 ro, vec3 rd, float tF){
+  if (rd.y > -0.002) return vec3(0.0);
+  float t = (-3.8 - ro.y) / rd.y;
+  if (t <= 0.0 || t >= tF) return vec3(0.0);
+  vec3 p = ro + rd * t;
+  float r = length(p.xz);
+  if (r > 34.0) return vec3(0.0);
+  float a = atan(p.z, p.x);
+
+  vec2 g = abs(fract(p.xz * 0.6 + 0.5) - 0.5) / 0.6;
+  float lw = 0.018 + 0.0022 * t;
+  float grid = smoothstep(lw, 0.0, min(g.x, g.y));
+
+  float rings = 0.0;
+  for (int i = 0; i < 4; i++){
+    float rr = 2.6 + float(i) * 2.4;
+    float w = 0.03 + 0.006 * t;
+    rings += smoothstep(w, 0.0, abs(r - rr));
+  }
+  float spokes = smoothstep(0.965, 1.0, cos(a * 24.0)) * smoothstep(2.4, 4.0, r) * 0.4;
+
+  float fade = exp(-r * 0.105) * smoothstep(34.0, 9.0, r);
+  float ripple = 0.45 + 0.55 * sin(r * 1.8 - uOrbit * 2.4);
+  vec3 c = saturateColor(palette(0.55), 1.2) * (grid * 0.45 + rings * 1.0 + spokes * 0.45);
+  c += saturateColor(palette(0.12), 1.2) * rings * 0.65;
+  return c * fade * (0.35 + 0.65 * ripple) * (0.7 + uBeat * 1.1) * 0.62;
+}
+
+// tilted particle ring orbiting the fractal
+vec3 ringDisk(vec3 ro, vec3 rd, float tF){
+  vec3 nR = normalize(vec3(0.30 * sin(uOrbit * 0.05), 1.0, 0.32 * cos(uOrbit * 0.043)));
+  float den = dot(rd, nR);
+  if (abs(den) < 1e-4) return vec3(0.0);
+  float t = -dot(ro, nR) / den;
+  if (t <= 0.05 || t >= tF) return vec3(0.0);
+  vec3 p = ro + rd * t;
+  float r = length(p);
+  float prof = smoothstep(1.74, 1.92, r) * smoothstep(2.72, 2.42, r)
+             + 0.55 * smoothstep(2.95, 3.0, r) * smoothstep(3.36, 3.22, r);
+  if (prof < 0.001) return vec3(0.0);
+
+  float a = atan(p.z, p.x);
+  float swirl = a + r * 0.9 - uOrbit * 0.25;
+  vec2 q = vec2(cos(swirl), sin(swirl)) * r;
+  float n1 = vnoise(vec3(q * 2.4, uOrbit * 0.10));
+  float n2 = vnoise(vec3(q * 5.5 + 11.0, uOrbit * 0.16));
+  float dust = smoothstep(0.30, 0.72, n1 * 0.65 + n2 * 0.35);
+  float fine = 0.62 + 0.38 * sin(r * 46.0 + n1 * 6.0 - uOrbit * 1.2);
+  float dens = prof * (0.18 + 0.82 * dust) * fine;
+
+  float wave = 0.5 + 0.5 * sin(r * 7.0 - uOrbit * 6.0);
+  dens *= 0.72 + 0.85 * uBeat * wave + 0.30 * uBass;
+  dens *= smoothstep(0.35, 1.15, t);      // no giant ribbons right in front of the lens
+
+  vec3 c = mix(palette(0.12), palette(0.58), smoothstep(1.8, 3.3, r));
+  c = saturateColor(c, 1.3) * (0.8 + 1.2 * uBeat + 0.45 * uMid);
+  return c * dens * 0.62;
+}
+
+// glowing shards / tiny moons orbiting the fractal
+vec3 satellites(vec3 ro, vec3 rd, float tF){
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < 7; i++){
+    float fi = float(i);
+    float h1 = fract(sin(fi * 12.9898 + 1.3) * 43758.5453);
+    float h2 = fract(sin(fi * 78.233 + 4.1) * 12543.853);
+    float h3 = fract(sin(fi * 39.425 + 7.7) * 9311.31);
+    float spd = (0.22 + 0.26 * h1) * (mod(fi, 2.0) < 0.5 ? 1.0 : -1.0);
+    float ang = uOrbit * spd + fi * 2.399;
+    float rad = 2.0 + 1.8 * h2;
+    vec3 c = vec3(cos(ang) * rad, 0.0, sin(ang) * rad);
+    c.yz = rot((h3 - 0.5) * 1.5) * c.yz;
+    c.xz = rot(h1 * 6.283) * c.xz;
+    float s = 0.035 + 0.04 * h3;
+
+    vec3 oc = ro - c;
+    float b = dot(oc, rd);
+    float tca = -b;
+    if (tca < 0.12 || tca > tF + s) continue;
+    float nearFade = smoothstep(0.5, 1.3, tca);   // let them dissolve as they whoosh past the lens
+    if (nearFade < 0.002) continue;
+    float d = sqrt(max(0.0, dot(oc, oc) - tca * tca));
+
+    vec3 tint = saturateColor(palette(0.15 + h1 * 0.7), 1.25);
+    float glow = exp(-max(d - s, 0.0) / (s * 0.85));
+    acc += tint * glow * (0.38 + 0.60 * uBeat + 0.28 * uBass) * nearFade;
+
+    if (d < s){
+      vec3 p = ro + rd * tca;
+      vec3 n = (p - c) / s;
+      vec3 L = normalize(vec3(0.5, 0.8, 0.3));
+      float dif = clamp(dot(n, L) * 0.6 + 0.4, 0.0, 1.0);
+      float rim = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 2.0);
+      vec3 sc = tint * (0.22 + 0.85 * dif) + vec3(1.0) * rim * 0.65 + tint * 0.3;
+      acc += sc * 1.15 * nearFade;
+    }
+  }
+  return acc;
+}
+
+// drifting dust motes close to the camera — the parallax that sells the space
+vec3 dustField(vec3 ro, vec3 rd, float tF){
+  vec3 acc = vec3(0.0);
+  vec3 rdo = ro + vec3(uOrbit * 0.05, -uOrbit * 0.07, uOrbit * 0.03);
+  vec3 prev = vec3(-9999.0);
+  for (int i = 0; i < 17; i++){
+    float t = 0.45 + float(i) * 0.5;
+    if (t > tF) break;
+    vec3 q = rdo + rd * t;
+    vec3 id = floor(q * 2.0);
+    if (id == prev) continue;
+    prev = id;
+    vec3 h = hash33(id);
+    if (h.z < 0.68) continue;
+    vec3 c = (id + 0.5 + (h - 0.5) * 0.6) * 0.5;
+    vec3 rel = c - rdo;
+    float tca = dot(rel, rd);
+    if (tca < 0.3) continue;
+    float d = length(rel - rd * tca);
+    float size = 0.006 + 0.012 * h.x;
+    float m = smoothstep(size, size * 0.15, d) * smoothstep(0.35, 0.85, tca);
+    float tw = 0.55 + 0.45 * sin(uTime * (1.0 + h.y * 2.4) + h.z * 40.0);
+    vec3 tint = mix(vec3(1.0), palette(0.1 + 0.6 * h.y), 0.55);
+    acc += tint * m * tw * (0.55 + 0.35 * uBeat + 0.30 * uHigh);
+  }
+  return acc * 0.7;
+}
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  vec3 rd = normalize(uCamMat * vec3(uv * uFov, 1.0));
+  vec3 ro = uCamPos;
+
+  vec2 hit = march(ro, rd);
+  float tF = hit.x > 0.0 ? hit.x : 1e9;
+  vec3 col;
+
+  if (hit.x > 0.0){
+    float t = hit.x;
+    float trap = clamp(hit.y, 0.0, 2.0);
+    vec3 p = ro + rd * t;
+    vec3 n = calcNormal(p, 0.0009 * (1.0 + t * 0.3));
+
+    vec3 ldir = normalize(vec3(cos(uTime * 0.17) * 0.85, 0.72, sin(uTime * 0.13 + 0.6) * 0.85));
+    float ao = calcAO(p, n);
+    float sh = softShadow(p + n * 0.006, ldir, 0.03, 3.2, 11.0);
+
+    float dif = clamp(dot(n, ldir) * 0.5 + 0.5, 0.0, 1.0);
+    dif = dif * dif;
+
+    vec3 base  = saturateColor(palette(trap * 0.74 + 0.04), 1.35);
+    vec3 emis  = saturateColor(palette(trap * 1.9 + uTime * 0.06 + 0.30), 1.25);
+    float vein = smoothstep(0.64, 0.15, trap);
+    float fres = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 3.0);
+
+    vec3 keyCol = mix(vec3(1.00, 0.93, 0.84), palette(0.30), 0.55);
+    vec3 key  = keyCol * dif * (0.16 + 1.50 * sh);
+    vec3 fill = saturateColor(palette(0.70), 1.2) * (0.34 + 0.26 * n.y) * ao;
+
+    vec3 hv = normalize(ldir - rd);
+    float spec = pow(clamp(dot(n, hv), 0.0, 1.0), 46.0) * sh;
+
+    vec3 c = base * (key * 1.55 + fill) * ao;
+    c += vec3(1.0, 0.95, 0.9) * spec * 1.0;
+    c += emis * vein * (1.45 + uBeat * 3.6 + uMid * 1.9 + uHigh * 0.8) * (0.4 + 0.6 * ao);
+    c += saturateColor(palette(0.55), 1.25) * fres * (1.6 + uBass * 2.6 + uGlow) * (0.55 + 0.45 * ao);
+    c += palette(0.10) * 0.12 * ao * ao;
+    col = c;
+  } else {
+    col = sky(ro, rd);
+  }
+
+  // world layers, depth-tested against the fractal
+  col += arena(ro, rd, tF);
+  col += ringDisk(ro, rd, tF);
+  col += satellites(ro, rd, tF);
+  col += dustField(ro, rd, tF);
+
+  // hyperjump speed streaks
+  if (uWarp > 0.001){
+    vec2 suv = uv / max(length(uv), 1e-4);
+    float r = length(uv);
+    float n = vnoise(vec3(suv * 24.0, r * 0.7 - uTime * 1.6));
+    float streak = pow(max(n, 0.0), 5.0) * smoothstep(0.16, 0.8, r);
+    col += saturateColor(palette(0.55), 1.3) * streak * uWarp * 2.6;
+    col *= 1.0 + uWarp * 0.2;
+  }
+
+  // filmic tone map
+  col *= 1.18;
+  col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+
+  // vignette + grain
+  vec2 q = gl_FragCoord.xy / uRes;
+  col *= 0.56 + 0.44 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.25);
+  col += (hash13(vec3(gl_FragCoord.xy, floor(uTime * 24.0))) - 0.5) * 0.026;
+
+  fragColor = vec4(col, 1.0);
+}`;
+
+/* =========================================================================
+   tiny DOM helpers
+   ========================================================================= */
+const $ = (id) => document.getElementById(id);
+const canvas = $('gl');
+const hud = $('hud');
+const intro = $('intro');
+const errBox = $('err');
+const errMsg = $('errmsg');
+const pulseEl = $('pulse');
+const fpsEl = $('fps');
+const resEl = $('res');
+const modeNameEl = $('modeName');
+const sndEl = $('snd');
+
+function fail(msg){
+  errMsg.textContent = String(msg);
+  errBox.classList.add('show');
+}
+
+/* =========================================================================
+   modes
+   ========================================================================= */
+const MODES = [
+  { name: 'EMBER', power: [7.4, 9.0], speed: 0.110, dist: 2.35, fov: 1.32 },
+  { name: 'ABYSS', power: [4.6, 5.8], speed: 0.090, dist: 2.45, fov: 1.38 },
+  { name: 'ACID',  power: [3.0, 3.9], speed: 0.130, dist: 2.50, fov: 1.32 },
+];
+
+/* =========================================================================
+   WebGL
+   ========================================================================= */
+const gl = canvas.getContext('webgl2', {
+  antialias: false, alpha: false, depth: false, stencil: false,
+  powerPreference: 'high-performance', preserveDrawingBuffer: false,
+});
+if (!gl){ fail('This browser or device does not expose a WebGL2 context.'); return; }
+
+function compile(type, src){
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)){
+    const log = gl.getShaderInfoLog(sh) || 'unknown shader error';
+    gl.deleteShader(sh);
+    throw new Error(log);
+  }
+  return sh;
+}
+
+let prog, U = {};
+try {
+  const vs = compile(gl.VERTEX_SHADER, VERT);
+  const fs = compile(gl.FRAGMENT_SHADER, FRAG);
+  prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link error');
+  gl.useProgram(prog);
+  for (const n of ['uRes','uTime','uOrbit','uWarp','uCamPos','uCamMat','uFov','uPower','uMode','uBass','uMid','uHigh','uBeat','uGlow']){
+    U[n] = gl.getUniformLocation(prog, n);
+  }
+} catch (e) {
+  fail('Shader error:\n' + e.message);
+  return;
+}
+
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  fail('The WebGL context was lost. Reload the page to restart the performance.');
+});
+
+/* =========================================================================
+   audio — a small generative band that lives inside the fractal
+   ========================================================================= */
+const BPM = 92;
+const STEP = 60 / BPM / 4;      // 16th note
+const BAR = STEP * 16;
+const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+const PROG = [
+  { root: 38, chord: [50, 53, 57, 60] }, // Dm7
+  { root: 34, chord: [46, 50, 53, 57] }, // Bbmaj7
+  { root: 41, chord: [53, 57, 60, 64] }, // Fmaj7
+  { root: 36, chord: [48, 52, 55, 59] }, // Cmaj7
+];
+const ARP = [0, -1, 2, 1, -1, 3, 2, -1, 0, 2, -1, 1, 3, -1, 2, 1];
+const KICK = { 0: 1.0, 10: 0.7, 11: 0.45 };
+const HAT  = { 2: 0.75, 4: 0.3, 6: 0.8, 10: 0.65, 12: 0.3, 14: 0.85 };
+
+const synth = {
+  ctx: null, master: null, out: null, analyser: null, delaySend: null, listener: null,
+  noise: null, timer: null, step: 0, bar: 0, nextTime: 0, started: false, muted: false,
+  arpAngle: 0, hatFlip: 1,
+
+  async start(){
+    if (this.started){
+      if (this.ctx.state !== 'running') await this.ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = this.ctx = new AC();
+    if (ctx.state === 'suspended') { try { await ctx.resume(); } catch(e){} }
+
+    // master chain: master -> compressor -> analyser -> out -> destination
+    this.master = ctx.createGain();
+    this.master.gain.setValueAtTime(0.0001, ctx.currentTime);
+    this.master.gain.exponentialRampToValueAtTime(0.82, ctx.currentTime + 2.2);
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.knee.value = 22; comp.ratio.value = 4;
+    comp.attack.value = 0.005; comp.release.value = 0.25;
+
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 1024;
+    this.analyser.smoothingTimeConstant = 0.72;
+
+    this.out = ctx.createGain();
+    this.out.gain.value = this.muted ? 0 : 1;
+
+    this.master.connect(comp);
+    comp.connect(this.analyser);
+    this.analyser.connect(this.out);
+    this.out.connect(ctx.destination);
+
+    // tempo-synced feedback delay
+    const delay = ctx.createDelay(1.5);
+    delay.delayTime.value = 60 / BPM * 0.75;
+    const fb = ctx.createGain(); fb.gain.value = 0.40;
+    const damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 2500;
+    this.delaySend = ctx.createGain(); this.delaySend.gain.value = 0.55;
+    this.delaySend.connect(delay);
+    delay.connect(damp);
+    damp.connect(fb); fb.connect(delay);
+    damp.connect(this.master);
+
+    // shared white-noise buffer
+    const len = Math.floor(ctx.sampleRate * 1.5);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.noise = buf;
+
+    // 3D listener: the band stays anchored in the world while the camera orbits
+    this.listener = ctx.listener || null;
+
+    // deep-space ambience: a slow, breathing noise bed
+    const wind = ctx.createBufferSource(); wind.buffer = buf; wind.loop = true;
+    const wf = ctx.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 340; wf.Q.value = 0.6;
+    const wg = ctx.createGain(); wg.gain.value = 0.055;
+    const lfo1 = ctx.createOscillator(); lfo1.frequency.value = 0.06;
+    const lfo1g = ctx.createGain(); lfo1g.gain.value = 170;
+    lfo1.connect(lfo1g); lfo1g.connect(wf.frequency);
+    const lfo2 = ctx.createOscillator(); lfo2.frequency.value = 0.093;
+    const lfo2g = ctx.createGain(); lfo2g.gain.value = 0.022;
+    lfo2.connect(lfo2g); lfo2g.connect(wg.gain);
+    wind.connect(wf); wf.connect(wg); wg.connect(this.master);
+    wind.start(); lfo1.start(); lfo2.start();
+
+    this.started = true;
+    this.step = 0; this.bar = 0;
+    this.nextTime = ctx.currentTime + 0.12;
+    this.timer = setInterval(() => this.tick(), 25);
+  },
+
+  tick(){
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (this.nextTime < now - 0.6) this.nextTime = now + 0.06; // tab was asleep: resync
+    while (this.nextTime < now + 0.16){
+      this.playStep(this.step, this.nextTime, this.bar);
+      this.step++;
+      if (this.step >= 16){ this.step = 0; this.bar = (this.bar + 1) % PROG.length; }
+      this.nextTime += STEP;
+    }
+  },
+
+  playStep(s, t, bar){
+    const ctx = this.ctx;
+    const ch = PROG[bar];
+
+    if (s === 0) this.pad(ch.chord, t, BAR * 1.02);
+
+    // drums
+    if (KICK[s] !== undefined) this.kick(t, KICK[s]);
+    if (s === 8) this.clap(t);
+    if (HAT[s] !== undefined) this.hat(t, HAT[s]);
+    else if (Math.random() < 0.16) this.hat(t, 0.22);
+
+    // bass
+    if (s === 0 || s === 6 || s === 8 || s === 14) this.bass(ch.root, t, s === 0 ? 1 : 0.8, 0.34);
+    if (s === 11) this.bass(ch.root + 12, t, 0.55, 0.2);
+
+    // arp / pluck
+    const a = ARP[s];
+    if (a >= 0){
+      const note = ch.chord[a] + 12 + (s >= 8 && (s === 9 || s === 12) ? 12 : 0);
+      this.pluck(note, t, 0.7 + 0.3 * Math.random());
+    }
+  },
+
+  pad(notes, t, dur){
+    const ctx = this.ctx;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.075, t + 0.9);
+    g.gain.setValueAtTime(0.075, t + dur - 0.4);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur + 0.9);
+
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.Q.value = 1.1;
+    f.frequency.setValueAtTime(520, t);
+    f.frequency.linearRampToValueAtTime(1450, t + dur * 0.55);
+    f.frequency.linearRampToValueAtTime(680, t + dur);
+
+    g.connect(f); f.connect(this.master); f.connect(this.delaySend);
+
+    notes.forEach((m, i) => {
+      for (const det of [-8, 7]){
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = midiHz(m);
+        o.detune.value = det + (Math.random() * 6 - 3);
+        const og = ctx.createGain();
+        og.gain.value = 0.5 / notes.length;
+        o.connect(og); og.connect(g);
+        o.start(t); o.stop(t + dur + 1.0);
+      }
+    });
+  },
+
+  bass(midi, t, vel, dur){
+    const ctx = this.ctx, fq = midiHz(midi);
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
+    const o2 = ctx.createOscillator(); o2.type = 'triangle'; o2.frequency.value = fq * 2;
+    const g2 = ctx.createGain(); g2.gain.value = 0.22;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.44 * vel, t + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp); lp.connect(this.master);
+    o.start(t); o2.start(t); o.stop(t + dur + 0.05); o2.stop(t + dur + 0.05);
+  },
+
+  pluck(midi, t, vel){
+    const ctx = this.ctx, fq = midiHz(midi);
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.value = fq;
+    const o2 = ctx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = fq * 2.002;
+    const g2 = ctx.createGain(); g2.gain.value = 0.16;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.15 * vel, t + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 3;
+    lp.frequency.setValueAtTime(2800, t);
+    lp.frequency.exponentialRampToValueAtTime(650, t + 0.3);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(lp);
+
+    // every pluck is placed somewhere on an orbit around the fractal (HRTF)
+    const a = this.arpAngle += 2.39996;
+    const rad = 2.3 + 1.1 * Math.sin(a * 1.7);
+    const pan = this.makePanner(Math.cos(a) * rad, Math.sin(a * 2.3) * 1.2, Math.sin(a) * rad);
+    if (pan){
+      lp.connect(pan); pan.connect(this.master); pan.connect(this.delaySend);
+    } else {
+      lp.connect(this.master); lp.connect(this.delaySend);
+    }
+    o.start(t); o2.start(t); o.stop(t + 0.5); o2.stop(t + 0.5);
+  },
+
+  makePanner(x, y, z){
+    const ctx = this.ctx;
+    if (!ctx.createPanner) return null;
+    const p = ctx.createPanner();
+    p.panningModel = 'HRTF';
+    p.distanceModel = 'inverse';
+    p.refDistance = 1.6; p.maxDistance = 40; p.rolloffFactor = 0.85;
+    if (p.positionX){
+      p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z;
+    } else if (p.setPosition){
+      p.setPosition(x, y, z);
+    }
+    return p;
+  },
+
+  updateListener(pos, m){
+    if (!this.ctx || !this.listener) return;
+    const L = this.listener, t = this.ctx.currentTime;
+    if (L.positionX){
+      L.positionX.setTargetAtTime(pos[0], t, 0.04);
+      L.positionY.setTargetAtTime(pos[1], t, 0.04);
+      L.positionZ.setTargetAtTime(pos[2], t, 0.04);
+      L.forwardX.setTargetAtTime(m[6], t, 0.04);
+      L.forwardY.setTargetAtTime(m[7], t, 0.04);
+      L.forwardZ.setTargetAtTime(m[8], t, 0.04);
+      L.upX.setTargetAtTime(m[3], t, 0.04);
+      L.upY.setTargetAtTime(m[4], t, 0.04);
+      L.upZ.setTargetAtTime(m[5], t, 0.04);
+    } else if (L.setPosition){
+      L.setPosition(pos[0], pos[1], pos[2]);
+      L.setOrientation(m[6], m[7], m[8], m[3], m[4], m[5]);
+    }
+  },
+
+  // hyperjump: a rising whoosh with a sub drop
+  whoosh(){
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noise) return;
+    const ctx = this.ctx, t = ctx.currentTime, dur = 2.6;
+    const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 1.3;
+    bp.frequency.setValueAtTime(240, t);
+    bp.frequency.exponentialRampToValueAtTime(2600, t + dur * 0.42);
+    bp.frequency.exponentialRampToValueAtTime(170, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.42, t + dur * 0.42);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(bp); bp.connect(g); g.connect(this.master); g.connect(this.delaySend);
+    src.start(t); src.stop(t + dur + 0.1);
+
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(92, t);
+    o.frequency.exponentialRampToValueAtTime(34, t + dur * 0.85);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.exponentialRampToValueAtTime(0.30, t + 0.22);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(og); og.connect(this.master);
+    o.start(t); o.stop(t + dur + 0.05);
+  },
+
+  kick(t, vel){
+    const ctx = this.ctx;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(155, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.9 * vel, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.42);
+    const delay = Math.max(0, (t - ctx.currentTime) * 1000);
+    setTimeout(() => { beatEnv = Math.max(beatEnv, vel); }, delay);
+  },
+
+  noiseSrc(t, dur){
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const off = Math.random() * (this.noise.duration - 0.3);
+    src.start(t, Math.max(0, off)); src.stop(t + dur);
+    return src;
+  },
+
+  hat(t, vel){
+    const ctx = this.ctx;
+    const src = this.noiseSrc(t, 0.09);
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7600;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.11 * vel, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+    src.connect(hp); hp.connect(g);
+    const side = (this.hatFlip = -(this.hatFlip || 1));
+    const pan = this.makePanner(side * 1.9, 0.7, side * 0.9);
+    if (pan){ g.connect(pan); pan.connect(this.master); } else { g.connect(this.master); }
+  },
+
+  clap(t){
+    const ctx = this.ctx;
+    const src = this.noiseSrc(t, 0.26);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1700; bp.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.24, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.08, t + 0.035);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    src.connect(bp); bp.connect(g);
+    const pan = this.makePanner(0.3, 2.4, 0.4);   // clap hangs overhead
+    if (pan){ g.connect(pan); pan.connect(this.master); pan.connect(this.delaySend); }
+    else { g.connect(this.master); g.connect(this.delaySend); }
+  },
+
+  toggleMute(){
+    this.muted = !this.muted;
+    if (this.ctx && this.out){
+      this.out.gain.setTargetAtTime(this.muted ? 0 : 1, this.ctx.currentTime, 0.04);
+    }
+    return this.muted;
+  },
+};
+
+/* =========================================================================
+   state
+   ========================================================================= */
+const params = new URLSearchParams(location.search);
+const AUTO = params.has('auto');
+const T0 = parseFloat(params.get('time') || '0') || 0;
+
+let started = !AUTO;
+let T = T0;
+let mode = 0;
+let curPower = MODES[0].power[0] + 1;
+let beatEnv = 0;
+let hudHidden = false;
+let warp = -1;            // -1 = idle, otherwise progress 0..1 through a hyperjump
+
+const bands = { bass: 0, mid: 0, high: 0 };
+
+const cam = {
+  yaw: 0.62, pitch: 0.16, dist: MODES[0].dist,
+  tYaw: 0.62, tPitch: 0.16, tDist: MODES[0].dist,
+  baseDist: MODES[0].dist,
+  dragging: false,
+  fling: 0, lastMove: 0,     // release momentum, so orbiting feels like flying
+};
+
+function setMode(i){
+  mode = ((i % MODES.length) + MODES.length) % MODES.length;
+  const m = MODES[mode];
+  cam.baseDist = m.dist;
+  cam.tDist = m.dist;
+  modeNameEl.textContent = `0${mode + 1} / ${m.name}`;
+}
+
+function resetView(){
+  cam.tYaw = cam.yaw + 0.0;
+  cam.tPitch = 0.16;
+  cam.tDist = MODES[mode].dist;
+}
+
+function triggerWarp(){
+  if (warp < 0){
+    warp = 0;
+    synth.whoosh();
+  }
+}
+
+/* =========================================================================
+   input
+   ========================================================================= */
+const pointers = new Map();
+let pinchDist = 0;
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1){
+    cam.dragging = true;
+    cam.fling = 0; cam.lastMove = 0;
+    canvas.classList.add('drag');
+  } else if (pointers.size === 2){
+    cam.fling = 0; cam.lastMove = 0;
+    const [a, b] = [...pointers.values()];
+    pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p.x, dy = e.clientY - p.y;
+  p.x = e.clientX; p.y = e.clientY;
+
+  if (pointers.size === 1){
+    const dyaw = -dx * 0.0062;
+    cam.tYaw  += dyaw;
+    cam.tPitch = Math.max(-1.25, Math.min(1.25, cam.tPitch + dy * 0.0045));
+    // remember the flick speed so releasing the pointer coasts to a stop
+    const ts = e.timeStamp || performance.now();
+    if (cam.lastMove){
+      const dtm = Math.max(10, ts - cam.lastMove) / 1000;
+      cam.fling = cam.fling * 0.55 + Math.max(-7, Math.min(7, dyaw / dtm)) * 0.45;
+    }
+    cam.lastMove = ts;
+  } else if (pointers.size === 2){
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchDist > 0 && d > 0){
+      cam.tDist = Math.max(1.95, Math.min(4.6, cam.tDist * (pinchDist / d)));
+    }
+    pinchDist = d;
+  }
+});
+
+function endPointer(e){
+  pointers.delete(e.pointerId);
+  if (pointers.size === 0){
+    cam.dragging = false;
+    canvas.classList.remove('drag');
+    const still = (e.timeStamp - (cam.lastMove || 0)) > 90;
+    if (e.type === 'pointercancel' || still) cam.fling = 0;
+    cam.fling = Math.max(-5, Math.min(5, cam.fling)) * 0.6;
+    cam.lastMove = 0;
+  } else if (pointers.size === 1){
+    pinchDist = 0; cam.fling = 0; cam.lastMove = 0;
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const k = Math.exp(e.deltaY * 0.0011);
+  cam.tDist = Math.max(1.95, Math.min(4.6, cam.tDist * k));
+}, { passive: false });
+
+canvas.addEventListener('dblclick', () => triggerWarp());
+
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key === ' ' ? 'space' : e.key.toLowerCase();
+  if (k === 'space'){
+    e.preventDefault();
+    if (!started){ enter(); return; }
+    triggerWarp();
+  }
+  else if (k === '1' || k === '2' || k === '3'){ setMode(parseInt(k, 10) - 1); }
+  else if (k === 'm'){ toggleSound(); }
+  else if (k === 'h'){
+    hudHidden = !hudHidden;
+    hud.classList.toggle('hide', hudHidden);
+  }
+  else if (k === 'r'){ resetView(); }
+  else if (k === 'f'){
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+  else if (k === 'enter' && !started){ enter(); }
+});
+
+function toggleSound(){
+  if (!started){ enter(); return; }
+  const muted = synth.toggleMute();
+  sndEl.textContent = muted ? 'SOUND OFF' : 'SOUND ON';
+}
+
+async function enter(){
+  if (started && synth.started) return;
+  started = true;
+  intro.classList.add('hidden');
+  hud.classList.remove('hide');
+  sndEl.textContent = 'SOUND ON';
+  try { await synth.start(); } catch (err) { sndEl.textContent = 'SOUND OFF'; }
+}
+
+$('enter').addEventListener('click', enter);
+
+/* =========================================================================
+   sizing + adaptive resolution
+   ========================================================================= */
+let baseScale = 1, renderScale = 1;
+
+function computeBaseScale(){
+  const px = Math.max(1, innerWidth * innerHeight);
+  return Math.max(0.5, Math.min(1.25, Math.sqrt(1_150_000 / px)));
+}
+
+function resize(){
+  const w = Math.max(2, Math.round(innerWidth * renderScale));
+  const h = Math.max(2, Math.round(innerHeight * renderScale));
+  if (canvas.width !== w || canvas.height !== h){
+    canvas.width = w; canvas.height = h;
+  }
+  gl.viewport(0, 0, w, h);
+}
+
+baseScale = computeBaseScale();
+renderScale = baseScale;
+resize();
+
+let resizeRaf = 0;
+window.addEventListener('resize', () => {
+  cancelAnimationFrame(resizeRaf);
+  resizeRaf = requestAnimationFrame(() => {
+    baseScale = computeBaseScale();
+    renderScale = Math.min(baseScale, Math.max(0.5, renderScale));
+    resize();
+  });
+});
+
+/* =========================================================================
+   audio analysis
+   ========================================================================= */
+const freq = new Uint8Array(512);
+let analyserLive = false;
+
+function readBands(dt){
+  let b = 0, m = 0, h = 0;
+  if (synth.started && synth.analyser && synth.ctx.state === 'running'){
+    synth.analyser.getByteFrequencyData(freq);
+    const avg = (a, z) => { let s = 0; for (let i = a; i < z; i++) s += freq[i]; return s / (z - a) / 255; };
+    b = avg(1, 5); m = avg(6, 32); h = avg(56, 150);
+    analyserLive = true;
+  } else {
+    analyserLive = false;
+  }
+  const ease = (cur, tgt, up, down) => cur + (tgt - cur) * (tgt > cur ? up : down);
+  bands.bass = ease(bands.bass, b, 0.5, 0.09);
+  bands.mid  = ease(bands.mid,  m, 0.4, 0.08);
+  bands.high = ease(bands.high, h, 0.45, 0.12);
+  beatEnv *= Math.exp(-dt * 6.5);
+  if (beatEnv < 0.001) beatEnv = 0;
+}
+
+/* =========================================================================
+   camera math
+   ========================================================================= */
+function norm(v){ const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; }
+function cross(a, b){ return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function sub(a, b){ return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+
+/* =========================================================================
+   main loop
+   ========================================================================= */
+const camPos = new Float32Array(3);
+const camMat = new Float32Array(9);
+
+let orbitT = 0;                 // world clock — accelerated by hyperjumps
+let roll = 0, prevYaw = 0.62;   // banking roll + previous yaw for velocity
+
+let last = performance.now();
+let frames = 0, fpsClock = 0, fpsSmooth = 60, slowFor = 0, fastFor = 0;
+
+function frame(now){
+  requestAnimationFrame(frame);
+
+  let dt = (now - last) / 1000;
+  last = now;
+  if (!(dt > 0)) dt = 0.016;
+  dt = Math.min(dt, 0.05);
+  T += dt;
+
+  readBands(dt);
+
+  // ---- hyperjump (space / double-click): dive in, swell, return ----
+  let warpP = 0;
+  if (warp >= 0){
+    warp += dt / 2.6;
+    if (warp >= 1) warp = -1;
+    else {
+      const s = Math.sin(Math.PI * warp);
+      warpP = s * s * (3 - 2 * s);
+    }
+  }
+
+  // ---- world clock: the whole environment accelerates during a hyperjump ----
+  orbitT += dt * (1 + warpP * 7);
+
+  // ---- camera: idle drift + inertia + release momentum + handheld presence ----
+  if (!cam.dragging){
+    cam.tYaw += dt * (0.075 + bands.bass * 0.10 + beatEnv * 0.06 + warpP * 1.1);
+    cam.tYaw += cam.fling * dt;
+    cam.fling *= Math.exp(-dt * 2.3);
+    if (Math.abs(cam.fling) < 0.002) cam.fling = 0;
+  }
+  const k = 1 - Math.exp(-dt * 7.5);
+  cam.yaw   += (cam.tYaw - cam.yaw) * k;
+  cam.pitch += (cam.tPitch - cam.pitch) * k;
+  cam.dist  += (cam.tDist - cam.dist) * (1 - Math.exp(-dt * 5.5));
+
+  // bank into turns like a flying camera
+  const yawVel = (cam.yaw - prevYaw) / dt;
+  prevYaw = cam.yaw;
+  roll += (Math.max(-0.3, Math.min(0.3, -yawVel * 0.075)) - roll) * (1 - Math.exp(-dt * 4.5));
+
+  const m = MODES[mode];
+  // on portrait screens, pull the camera back so the form still fits
+  const aspect = innerWidth / Math.max(1, innerHeight);
+  const fit = Math.max(1, Math.pow(1 / Math.max(0.3, aspect), 0.82));
+  const distNow = cam.dist * fit * (1 - 0.14 * warpP);
+
+  // gentle head sway + a tiny kick-driven shake
+  const yawNow = cam.yaw + 0.006 * Math.sin(T * 0.6) + 0.004 * Math.sin(T * 1.07 + 1.3);
+  const pitchNow = Math.max(-1.35, Math.min(1.35,
+    cam.pitch + 0.005 * Math.sin(T * 0.83 + 2.1) + 0.003 * Math.sin(T * 1.31) + Math.sin(T * 46.0) * beatEnv * 0.0035));
+  const cp = Math.cos(pitchNow), sp = Math.sin(pitchNow);
+  const cx = distNow * cp * Math.sin(yawNow);
+  const cy = distNow * sp;
+  const cz = distNow * cp * Math.cos(yawNow);
+  camPos[0] = cx; camPos[1] = cy; camPos[2] = cz;
+
+  // look-at basis (columns: right, up, forward), rolled like a banking camera
+  const fwd = norm([-cx, -cy, -cz]);
+  const right0 = norm(cross(fwd, [0, 1, 0]));
+  const up0 = cross(right0, fwd);
+  const cr = Math.cos(roll), sr = Math.sin(roll);
+  const right = [right0[0]*cr + up0[0]*sr, right0[1]*cr + up0[1]*sr, right0[2]*cr + up0[2]*sr];
+  const up = [up0[0]*cr - right0[0]*sr, up0[1]*cr - right0[1]*sr, up0[2]*cr - right0[2]*sr];
+  camMat[0] = right[0]; camMat[1] = right[1]; camMat[2] = right[2];
+  camMat[3] = up[0];    camMat[4] = up[1];    camMat[5] = up[2];
+  camMat[6] = fwd[0];   camMat[7] = fwd[1];   camMat[8] = fwd[2];
+
+  // the band is anchored in the world; the listener rides the camera
+  if (started) synth.updateListener(camPos, camMat);
+
+  // ---- fractal power: slow morph + audio warp ----
+  const wave = 0.5 + 0.5 * Math.sin(T * m.speed + mode * 1.7);
+  const targetPower = m.power[0] + (m.power[1] - m.power[0]) * wave + bands.bass * 1.5 + beatEnv * 0.55 + warpP * 3.4;
+  curPower += (targetPower - curPower) * (1 - Math.exp(-dt * (2.2 + warpP * 4.0)));
+
+  // ---- uniforms ----
+  gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.uniform1f(U.uTime, T);
+  gl.uniform1f(U.uOrbit, orbitT);
+  gl.uniform1f(U.uWarp, warpP);
+  gl.uniform3f(U.uCamPos, camPos[0], camPos[1], camPos[2]);
+  gl.uniformMatrix3fv(U.uCamMat, false, camMat);
+  const speedFov = Math.min(0.16, Math.abs(yawVel) * 0.03);
+  gl.uniform1f(U.uFov, m.fov * (1 + warpP * 0.42 + speedFov) * (1 + beatEnv * 0.025));
+  gl.uniform1f(U.uPower, curPower);
+  gl.uniform1f(U.uMode, mode);
+  gl.uniform1f(U.uBass, bands.bass);
+  gl.uniform1f(U.uMid, bands.mid);
+  gl.uniform1f(U.uHigh, bands.high);
+  gl.uniform1f(U.uBeat, beatEnv);
+  gl.uniform1f(U.uGlow, 0.25 + bands.mid * 0.9 + warpP * 3.0);
+
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // ---- hud ----
+  const ps = 1 + beatEnv * 1.1 + bands.bass * 0.5;
+  pulseEl.style.transform = `scale(${ps.toFixed(3)})`;
+  pulseEl.style.opacity = (0.45 + Math.max(beatEnv, bands.bass) * 0.55).toFixed(3);
+
+  // ---- fps + adaptive resolution ----
+  frames++;
+  fpsClock += dt;
+  if (fpsClock >= 0.5){
+    const fps = frames / fpsClock;
+    fpsSmooth = fpsSmooth * 0.5 + fps * 0.5;
+    frames = 0; fpsClock = 0;
+
+    if (started || AUTO){
+      if (fpsSmooth < 36 && renderScale > 0.48){
+        slowFor += 0.5; fastFor = 0;
+        if (slowFor >= 1.0){
+          renderScale = Math.max(0.45, renderScale * 0.86);
+          resize();
+          slowFor = 0;
+        }
+      } else if (fpsSmooth > 56 && renderScale < baseScale){
+        fastFor += 0.5; slowFor = 0;
+        if (fastFor >= 2.5){
+          renderScale = Math.min(baseScale, renderScale * 1.07);
+          resize();
+          fastFor = 0;
+        }
+      } else {
+        slowFor = 0; fastFor = 0;
+      }
+    }
+
+    fpsEl.textContent = `${Math.round(fpsSmooth)} FPS`;
+    resEl.textContent = `${Math.round(renderScale * 100)}%`;
+  }
+}
+
+/* =========================================================================
+   boot
+   ========================================================================= */
+setMode(0);
+if (AUTO){
+  intro.classList.add('hidden');
+  hud.classList.remove('hide');
+  sndEl.textContent = 'SOUND OFF';
+}
+requestAnimationFrame((t) => { last = t; frame(t); });
+
+// expose a tiny debug handle for the curious
+window.__hyperform = { synth, cam, setMode, bands, get time(){ return T; }, get power(){ return curPower; } };
+})();
+</script>
+</body>
+</html>
