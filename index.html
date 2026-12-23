@@ -1334,7 +1334,7 @@ function applyTarget(newTarget){
   hardMaxScale = computeHardMax();
   renderScale = baseScale;
   resize();
-  win = { frames: 0, time: 0, slow: 0 };
+  win = { frames: 0, time: 0, slow: 0, max: 0 };
   slowWin = 0; fastWin = 0;
   fastNeeded = 4; cooldownUntil = 0; lastUpgradeAt = -1e9;
   calibrated = true;
@@ -1461,7 +1461,7 @@ let orbitT = 0;                 // world clock — accelerated by hyperjumps
 let roll = 0, prevYaw = 0.62;   // banking roll + previous yaw for velocity
 
 let last = performance.now();
-let win = { frames: 0, time: 0, slow: 0 };   // 0.5 s frame-cadence window
+let win = { frames: 0, time: 0, slow: 0, max: 0 };   // 0.5 s frame-cadence window
 let slowWin = 0, fastWin = 0;
 let fastNeeded = 4, cooldownUntil = 0, lastUpgradeAt = -1e9;
 
@@ -1476,10 +1476,11 @@ function tick(now){
   last = now;
   // measure the real frame cadence against the refresh target
   if (rawDt > 250){
-    win = { frames: 0, time: 0, slow: 0 };       // tab was asleep — ignore the gap
+    win = { frames: 0, time: 0, slow: 0, max: 0 };   // tab was asleep — ignore the gap
   } else if (rawDt > 0){
     win.frames++; win.time += rawDt;
     if (rawDt > targetInterval * 1.4) win.slow++;
+    if (rawDt > win.max) win.max = rawDt;
   }
 
   let dt = rawDt / 1000;
@@ -1584,9 +1585,10 @@ function tick(now){
   if (win.time >= 500){
     const fps = win.frames * 1000 / win.time;
     const slowRatio = win.slow / Math.max(1, win.frames);
-    win = { frames: 0, time: 0, slow: 0 };
+    const hitch = win.max > 150;                 // one-off stall (GC, audio init, tab wake): not a trend
+    win = { frames: 0, time: 0, slow: 0, max: 0 };
 
-    if (calibrated){
+    if (calibrated && !hitch){
       // the display is handing us more frames than we asked for → aim higher
       if (fps > targetFps * 1.12){
         const up = snapTarget(snapDisplayHz(fps));
@@ -1613,6 +1615,8 @@ function tick(now){
       } else {
         slowWin = 0; fastWin = 0;
       }
+    } else if (hitch){
+      slowWin = 0; fastWin = 0;
     }
 
     fpsEl.textContent = `${Math.round(fps)} FPS`;

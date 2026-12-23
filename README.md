@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://hyperform-five.vercel.app"><img alt="Live demo" src="https://img.shields.io/badge/LIVE_DEMO-PLAY_NOW-ff6a3d?style=for-the-badge&labelColor=0b0a10"></a>
-  <img alt="One file, 63 KB" src="https://img.shields.io/badge/ONE_FILE-63_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
+  <img alt="One file, 64 KB" src="https://img.shields.io/badge/ONE_FILE-64_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/DEPENDENCIES-0-4dd6ff?style=for-the-badge&labelColor=0b0a10">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/LICENSE-MIT-3ddc84?style=for-the-badge&labelColor=0b0a10"></a>
 </p>
