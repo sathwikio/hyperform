@@ -107,6 +107,9 @@
     .kicker::before,.kicker::after{width:16px}
     .tag{margin-top:22px;font-size:.95rem;padding:0 4px}
   }
+  @media (max-width:420px){
+    #hud .br .sep-res,#hud #res{display:none}
+  }
   @media (max-width:380px){
     h1{font-size:clamp(1.95rem,11vw,10rem)}
     .tag{font-size:.9rem}
@@ -146,7 +149,7 @@
   <div class="tl"><span id="pulse"></span>HYPERFORM</div>
   <div class="tr"><span id="modeName">01 / EMBER</span><span class="sep"></span><span class="bpm">92 BPM</span><span class="sep"></span><span id="snd">SOUND OFF</span></div>
   <div class="bl"><span class="hint-desktop">DRAG ORBIT &nbsp;·&nbsp; SCROLL ZOOM &nbsp;·&nbsp; SPACE WARP &nbsp;·&nbsp; 1 2 3 FORM &nbsp;·&nbsp; M SOUND &nbsp;·&nbsp; H HUD &nbsp;·&nbsp; F FULLSCREEN &nbsp;·&nbsp; R RESET</span><span class="hint-touch">DRAG · PINCH · 2×TAP WARP</span></div>
-  <div class="br"><span id="fps">60 FPS</span><span class="sep"></span><span id="res">100%</span></div>
+  <div class="br"><span id="fps">60 FPS</span><span class="sep"></span><span id="hz" class="hz">60 HZ</span><span class="sep sep-res"></span><span id="res">100%</span></div>
 </div>
 
 <div id="intro">
@@ -650,6 +653,7 @@ const errBox = $('err');
 const errMsg = $('errmsg');
 const pulseEl = $('pulse');
 const fpsEl = $('fps');
+const hzEl = $('hz');
 const resEl = $('res');
 const modeNameEl = $('modeName');
 const sndEl = $('snd');
@@ -1249,15 +1253,46 @@ function detectTier(){
 }
 
 const tier = detectTier();
-let q = tier.q;                 // shader detail: trims march / shadow / dust steps
-let baseScale = 1, renderScale = 1;
+const qTarget = tier.q;         // best shader detail for this device
+const qMin = 0.55;              // lowest shader detail the controller will go
+let q = qTarget;                // live shader detail: trims march / shadow / dust steps
+let baseScale = 1, hardMaxScale = 1, renderScale = 1;
 
-function minScaleFor(){ return Math.max(0.4, baseScale * 0.42); }
+/* -------------------------------------------------------------------------
+   adaptive refresh rate — measure the display, aim for 60 / 90 / 120 Hz
+   ------------------------------------------------------------------------- */
+const COMMON_HZ = [48, 60, 75, 90, 100, 120, 144, 165, 240];
+let displayHz = 60;             // measured display refresh, snapped to a common rate
+let targetFps = 60;             // what we hold: 60, 90 or 120
+let targetInterval = 1000 / 60;
+let probing = false;
+let calibrated = false;
 
-function computeBaseScale(){
-  const px = Math.max(1, innerWidth * innerHeight);
-  return Math.max(0.35, Math.min(tier.maxScale, Math.sqrt(tier.budget / px)));
+function snapDisplayHz(hz){
+  let best = hz, err = 0.085;
+  for (const c of COMMON_HZ){
+    const e = Math.abs(hz - c) / c;
+    if (e < err){ err = e; best = c; }
+  }
+  return best;
 }
+function snapTarget(hz){
+  if (!(hz > 0)) return 60;
+  if (hz < 78) return 60;
+  if (hz < 105) return 90;
+  return 120;
+}
+
+// faster targets start with a smaller pixel budget; the controller can grow past it
+function targetBudget(){ return tier.budget * Math.max(0.45, Math.min(1, 60 / targetFps)); }
+function scaleForBudget(budget){
+  const px = Math.max(1, innerWidth * innerHeight);
+  return Math.max(0.3, Math.min(tier.maxScale, Math.sqrt(budget / px)));
+}
+function computeBaseScale(){ return scaleForBudget(targetBudget()); }
+function computeHardMax(){ return scaleForBudget(tier.budget); }
+function minScaleFor(){ return Math.max(0.34, baseScale * 0.42); }
+function softFloor(){ return Math.max(minScaleFor(), baseScale * 0.8); }
 
 function resize(){
   const w = Math.max(2, Math.round(innerWidth * renderScale));
@@ -1268,7 +1303,102 @@ function resize(){
   gl.viewport(0, 0, w, h);
 }
 
+// sample rAF intervals with the renderer paused → real display refresh rate
+function probeRefresh(samplesWanted = 36){
+  return new Promise((resolve) => {
+    const samples = [];
+    let prev = 0;
+    probing = true;
+    function tick(now){
+      if (prev) samples.push(now - prev);
+      prev = now;
+      if (samples.length >= samplesWanted || document.hidden){
+        probing = false;
+        if (!samples.length){ resolve(60); return; }
+        samples.sort((a, b) => a - b);
+        resolve(1000 / samples[Math.floor(samples.length / 2)]);
+      } else {
+        requestAnimationFrame(tick);
+      }
+    }
+    requestAnimationFrame(tick);
+  });
+}
+
+function applyTarget(newTarget){
+  if (newTarget === targetFps && calibrated) return;
+  targetFps = newTarget;
+  targetInterval = 1000 / targetFps;
+  q = qTarget;
+  baseScale = computeBaseScale();
+  hardMaxScale = computeHardMax();
+  renderScale = baseScale;
+  resize();
+  win = { frames: 0, time: 0, slow: 0 };
+  slowWin = 0; fastWin = 0;
+  fastNeeded = 4; cooldownUntil = 0; lastUpgradeAt = -1e9;
+  calibrated = true;
+}
+
+function applyMeasuredHz(rawHz, forcedHz){
+  const forced = forcedHz > 0 ? forcedHz : (parseFloat(params.get('hz') || '0') || 0);
+  const hz = forced > 0 ? forced : snapDisplayHz(rawHz);
+  displayHz = hz;
+  if (hzEl) hzEl.textContent = `${Math.round(hz)} HZ`;
+  applyTarget(snapTarget(hz));
+}
+
+// if a refresh target can't be held even at minimum quality, step down a cadence
+function fallbackTarget(){
+  if (targetFps <= 60) return false;
+  const next = (targetFps === 120 && snapDisplayHz(displayHz) === 90) ? 90 : 60;
+  applyTarget(next);
+  return true;
+}
+
+async function recalibrate(){
+  if (probing) return;
+  const raw = await probeRefresh(30);
+  applyMeasuredHz(raw);
+  last = performance.now();
+}
+
+// resolution first (down to a soft floor), then shader detail, then resolution again.
+// recovery walks the same ladder backwards: detail up, then pixels.
+// a step-up that fails within 6 s doubles the wait before the next attempt (anti-oscillation).
+function degrade(){
+  const now = performance.now();
+  if (now - lastUpgradeAt < 6000){
+    fastNeeded = Math.min(32, Math.max(4, fastNeeded * 2));
+    cooldownUntil = now + 6000;
+    lastUpgradeAt = -1e9;
+  }
+  const sf = softFloor(), mn = minScaleFor();
+  if (q >= qTarget - 1e-3 && renderScale > sf + 0.004){
+    renderScale = Math.max(sf, renderScale * 0.86); resize(); return true;
+  }
+  if (q > qMin + 1e-3){
+    q = Math.max(qMin, q - 0.05); return true;
+  }
+  if (renderScale > mn + 0.004){
+    renderScale = Math.max(mn, renderScale * 0.86); resize(); return true;
+  }
+  return false;
+}
+function upgrade(){
+  const sf = softFloor();
+  if (q < qTarget - 1e-3){
+    if (renderScale < sf - 0.004){ renderScale = Math.min(sf, renderScale * 1.07); resize(); return true; }
+    q = Math.min(qTarget, q + 0.05); return true;
+  }
+  if (renderScale < hardMaxScale - 0.004){
+    renderScale = Math.min(hardMaxScale, renderScale * 1.07); resize(); return true;
+  }
+  return false;
+}
+
 baseScale = computeBaseScale();
+hardMaxScale = computeHardMax();
 renderScale = baseScale;
 resize();
 
@@ -1279,11 +1409,16 @@ window.addEventListener('resize', () => {
     const prevBase = baseScale;
     const atBase = renderScale >= prevBase - 0.005;
     baseScale = computeBaseScale();
+    hardMaxScale = computeHardMax();
     if (atBase) renderScale = baseScale;
-    else renderScale = Math.min(baseScale, Math.max(minScaleFor(), renderScale));
+    else renderScale = Math.min(hardMaxScale, Math.max(minScaleFor(), renderScale));
     resize();
   });
 });
+
+// displays can change (fullscreen, external monitor, tab wake): measure again
+document.addEventListener('visibilitychange', () => { if (!document.hidden) recalibrate(); });
+document.addEventListener('fullscreenchange', () => { recalibrate(); });
 
 /* =========================================================================
    audio analysis
@@ -1326,13 +1461,28 @@ let orbitT = 0;                 // world clock — accelerated by hyperjumps
 let roll = 0, prevYaw = 0.62;   // banking roll + previous yaw for velocity
 
 let last = performance.now();
-let frames = 0, fpsClock = 0, fpsSmooth = 60, slowFor = 0, fastFor = 0;
+let win = { frames: 0, time: 0, slow: 0 };   // 0.5 s frame-cadence window
+let slowWin = 0, fastWin = 0;
+let fastNeeded = 4, cooldownUntil = 0, lastUpgradeAt = -1e9;
 
 function frame(now){
   requestAnimationFrame(frame);
+  if (probing){ last = now; return; }
+  tick(now);
+}
 
-  let dt = (now - last) / 1000;
+function tick(now){
+  const rawDt = now - last;
   last = now;
+  // measure the real frame cadence against the refresh target
+  if (rawDt > 250){
+    win = { frames: 0, time: 0, slow: 0 };       // tab was asleep — ignore the gap
+  } else if (rawDt > 0){
+    win.frames++; win.time += rawDt;
+    if (rawDt > targetInterval * 1.4) win.slow++;
+  }
+
+  let dt = rawDt / 1000;
   if (!(dt > 0)) dt = 0.016;
   dt = Math.min(dt, 0.05);
   T += dt;
@@ -1430,40 +1580,42 @@ function frame(now){
   pulseEl.style.transform = `scale(${ps.toFixed(3)})`;
   pulseEl.style.opacity = (0.45 + Math.max(beatEnv, bands.bass) * 0.55).toFixed(3);
 
-  // ---- fps + adaptive resolution ----
-  frames++;
-  fpsClock += dt;
-  if (fpsClock >= 0.5){
-    const fps = frames / fpsClock;
-    fpsSmooth = fpsSmooth * 0.5 + fps * 0.5;
-    frames = 0; fpsClock = 0;
+  // ---- refresh-rate controller: hold 60 / 90 / 120 FPS with the least visible cost ----
+  if (win.time >= 500){
+    const fps = win.frames * 1000 / win.time;
+    const slowRatio = win.slow / Math.max(1, win.frames);
+    win = { frames: 0, time: 0, slow: 0 };
 
-    if (started || AUTO){
-      const minScale = minScaleFor();
-      if (fpsSmooth < 36){
-        slowFor += 0.5; fastFor = 0;
-        if (slowFor >= 1.0){
-          if (renderScale > minScale + 0.005){
-            renderScale = Math.max(minScale, renderScale * 0.86);
-            resize();
-          } else if (q > 0.5){
-            q = Math.max(0.5, q - 0.1);     // pinned at the resolution floor: lighten the shader
-          }
-          slowFor = 0;
+    if (calibrated){
+      // the display is handing us more frames than we asked for → aim higher
+      if (fps > targetFps * 1.12){
+        const up = snapTarget(snapDisplayHz(fps));
+        if (up > targetFps) applyMeasuredHz(fps);
+      }
+      const slow = fps < targetFps * 0.88 || slowRatio > 0.30;
+      const verySlow = fps < targetFps * 0.62;              // e.g. half-rate: no point waiting
+      const fast = fps >= targetFps * 0.96 && slowRatio < 0.10;
+      if (slow){
+        fastWin = 0;
+        if (verySlow){
+          if (!degrade()) fallbackTarget();
+          slowWin = 0;
+        } else {
+          slowWin++;
+          if (slowWin >= 2){ if (!degrade()) fallbackTarget(); slowWin = 0; }   // 1 s of misses → step down
         }
-      } else if (fpsSmooth > 56 && renderScale < baseScale){
-        fastFor += 0.5; slowFor = 0;
-        if (fastFor >= 2.5){
-          renderScale = Math.min(baseScale, renderScale * 1.07);
-          resize();
-          fastFor = 0;
+      } else if (fast){
+        fastWin++; slowWin = 0;
+        if (fastWin >= fastNeeded && performance.now() >= cooldownUntil){
+          if (upgrade()) lastUpgradeAt = performance.now();   // 2 s+ of headroom → step up
+          fastWin = 0;
         }
       } else {
-        slowFor = 0; fastFor = 0;
+        slowWin = 0; fastWin = 0;
       }
     }
 
-    fpsEl.textContent = `${Math.round(fpsSmooth)} FPS`;
+    fpsEl.textContent = `${Math.round(fps)} FPS`;
     resEl.textContent = `${Math.round(renderScale * 100)}%`;
   }
 }
@@ -1477,15 +1629,25 @@ if (AUTO){
   hud.classList.remove('hide');
   sndEl.textContent = 'SOUND OFF';
 }
-requestAnimationFrame((t) => { last = t; frame(t); });
+// paint one frame immediately, then spend ~0.5 s measuring the display refresh rate
+last = performance.now() - 16.7;
+tick(last);
+probeRefresh(36).then((rawHz) => {
+  applyMeasuredHz(rawHz);
+  last = performance.now();
+  requestAnimationFrame(frame);
+});
 
 // expose a tiny debug handle for the curious
 window.__hyperform = {
   synth, cam, setMode, bands, triggerWarp,
   get time(){ return T; }, get power(){ return curPower; },
-  get tier(){ return tier.name; }, get q(){ return q; },
-  get scale(){ return renderScale; }, get baseScale(){ return baseScale; },
+  get tier(){ return tier.name; }, get q(){ return q; }, get qTarget(){ return qTarget; },
+  get scale(){ return renderScale; }, get baseScale(){ return baseScale; }, get hardMax(){ return hardMaxScale; },
+  get hz(){ return displayHz; }, get target(){ return targetFps; }, get calibrated(){ return calibrated; },
   get warping(){ return warp >= 0; },
+  setHz(hz){ applyMeasuredHz(hz, hz); },
+  stepDown(){ return degrade(); }, stepUp(){ return upgrade(); },
 };
 })();
 </script>

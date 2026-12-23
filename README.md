@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://hyperform-five.vercel.app"><img alt="Live demo" src="https://img.shields.io/badge/LIVE_DEMO-PLAY_NOW-ff6a3d?style=for-the-badge&labelColor=0b0a10"></a>
-  <img alt="One file, 58 KB" src="https://img.shields.io/badge/ONE_FILE-58_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
+  <img alt="One file, 63 KB" src="https://img.shields.io/badge/ONE_FILE-63_KB-ffb03d?style=for-the-badge&labelColor=0b0a10">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/DEPENDENCIES-0-4dd6ff?style=for-the-badge&labelColor=0b0a10">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/LICENSE-MIT-3ddc84?style=for-the-badge&labelColor=0b0a10"></a>
 </p>
@@ -78,7 +78,7 @@ npx vercel --prod
 | **F** | Fullscreen |
 | **R** | Reset view |
 
-URL flags: `?auto=1` skips the intro and runs silent · `?time=12` offsets the world clock.
+URL flags: `?auto=1` skips the intro and runs silent · `?time=12` offsets the world clock · `?hz=120` forces a refresh target instead of measuring it.
 
 ## Under the hood
 
@@ -96,7 +96,15 @@ The whole app is inlined in `index.html` — no frameworks, no textures, no samp
 
 **The glue** — a 1024-point FFT gives bass, mid and high; a kick envelope is scheduled off the drum machine. Those four numbers come back as shape, light, sparks and camera shake.
 
-**The frame budget** — auto-detects the device on load and picks a tier: desktop ~1.15 MP at full shader detail, touch ~0.8 MP with lighter march/shadow/dust loops, low-memory phones ~0.48 MP lighter still. A FPS watchdog then trims render scale 14% at a time below 36 FPS, drops shader detail if it bottoms out, and climbs back above 56. Measured 60 FPS at 94–98% on an Apple M5 MacBook Air at 1440×900, 74% at 1920×1080@2×, and 60 FPS on 320–390 px phone viewports, landscape included.
+**The frame budget** — auto-detects the device on load and picks a tier: desktop ~1.15 MP at full shader detail, touch ~0.8 MP with lighter march/shadow/dust loops, low-memory phones ~0.48 MP lighter still.
+
+**Adaptive refresh rate** — on load (and again on tab wake or fullscreen) the renderer pauses for ~0.5 s and samples `requestAnimationFrame` intervals to measure the real display refresh, snapped to a common rate and aimed at **60, 90 or 120 FPS**. A faster target starts with a smaller pixel budget; a controller then watches the actual frame cadence in 0.5 s windows:
+- too slow → trims render scale (down to a soft floor), then shader detail (`uQ` 1.0 → 0.55), then render scale again
+- if the target still can't be held at minimum quality, it steps the cadence down (120 → 90 → 60) and restores quality
+- sustained headroom → walks the ladder back up (detail first, then pixels)
+- a step-up that fails within 6 s doubles the wait before the next attempt, so borderline GPUs settle instead of oscillating
+
+The HUD shows the measured display rate next to FPS and render scale. Measured 60 FPS at 94–98% on an Apple M5 MacBook Air at 1440×900, 74% at 1920×1080@2×, and 60 FPS on 320–390 px phone viewports, landscape included; 90/120 Hz paths verified with forced refresh targets (`?hz=120`).
 
 ## License
 
